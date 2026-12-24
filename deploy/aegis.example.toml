@@ -1,0 +1,24 @@
+# Example Aegis-VX guardiand config. Copy to a private aegis.toml and fill in real values.
+# This is separate from virtax's cluster.toml (which virtax-install uses).
+
+# Workers in order of failover preference.
+workers = ["worker-0", "worker-1"]
+
+# Network attachments for replacement machines: device=network_id.
+# Find the network id with: vx network create --name app --json (or vx network list --json).
+networks = ["eth0=REPLACE_WITH_NET_ID"]
+
+# Health probe made from ctl through the routed port.
+probe_url = "http://10.0.1.10:30000/health"
+probe_timeout_ms = 2000
+discover_interval_secs = 5
+
+# Optional: override the vx binary or API endpoint.
+# vx_bin = "vx"
+# virtax_api = "http://127.0.0.1:7400"
+
+# Routes restored on every replacement.
+[[routes]]
+port = "30000"
+device = "eth0"
+guest_port = 8080

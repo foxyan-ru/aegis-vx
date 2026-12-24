@@ -139,10 +139,18 @@ impl MachineGuard {
         self.state.lock().await.incident = None;
     }
 
-    /// One protect-loop interval: probe, take a point, or fail over after repeated failures.
+    /// One protect-loop interval: check for a dead worker, probe, take a point, or fail over after repeated failures.
     pub async fn tick(&self) -> Result<TickOutcome> {
         let mut state = self.state.lock().await;
         let current = state.current_machine.clone();
+
+        if let Some(worker) = state.current_worker.clone() {
+            let dead = self.cluster.dead_nodes().await?;
+            if dead.contains(&worker) {
+                let outcome = self.failover_locked(&mut state, Signal::DeadWorker).await?;
+                return Ok(TickOutcome::Failover(outcome));
+            }
+        }
 
         if self.prober.probe(&current).await {
             state.consecutive_failures = 0;
@@ -181,6 +189,30 @@ impl MachineGuard {
     pub async fn failover(&self, signal: Signal) -> Result<FailoverOutcome> {
         let mut state = self.state.lock().await;
         self.failover_locked(&mut state, signal).await
+    }
+
+    /// Handle a crash report for `machine_id`: save a forensic crash point, then replace the machine.
+    pub async fn crash(&self, machine_id: &str) -> Result<FailoverOutcome> {
+        let mut state = self.state.lock().await;
+        if state.current_machine != machine_id {
+            return Ok(FailoverOutcome::Skipped);
+        }
+        let current = state.current_machine.clone();
+
+        // The crash point is forensic only: it is never used as a recovery source.
+        match self.cluster.capture(&current).await {
+            Ok(point) => match self.cluster.wait_ready(&point).await {
+                Ok(()) => tracing::info!(point = %point, "crash point ready"),
+                Err(err) => {
+                    tracing::warn!(point = %point, error = %err, "crash point did not become ready");
+                }
+            },
+            Err(err) => {
+                tracing::warn!(machine = %current, error = %err, "failed to capture crash point");
+            }
+        }
+
+        self.failover_locked(&mut state, Signal::Crash).await
     }
 
     async fn prune(&self, state: &mut GuardState) {
@@ -264,6 +296,10 @@ impl MachineGuard {
             if !dead.contains(&worker) {
                 return Ok(FailoverOutcome::Skipped);
             }
+            // The worker is only fenced when its machine is really unreachable.
+            if self.prober.probe(&old_machine).await {
+                return Ok(FailoverOutcome::Skipped);
+            }
             self.fencer
                 .fence(&worker)
                 .await
@@ -272,10 +308,6 @@ impl MachineGuard {
         } else {
             None
         };
-
-        if self.prober.probe(&old_machine).await {
-            return Ok(FailoverOutcome::Skipped);
-        }
 
         let current_worker = state.current_worker.clone().unwrap_or_default();
         let worker = choose_worker(&self.spec.workers, &dead, &current_worker)
@@ -757,5 +789,62 @@ mod tests {
         assert_eq!(outcome, FailoverOutcome::Skipped);
         assert!(h.fencer.workers.lock().unwrap().is_empty());
         assert!(h.cluster.starts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn dead_worker_with_reachable_app_is_not_fenced_or_replaced() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+        h.cluster.kill_node("worker-0");
+
+        let outcome = h.guard.failover(Signal::DeadWorker).await.unwrap();
+        assert_eq!(outcome, FailoverOutcome::Skipped);
+        assert!(h.fencer.workers.lock().unwrap().is_empty());
+        assert!(h.cluster.starts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn crash_saves_forensic_point_before_replacing() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+
+        let report = replaced(h.guard.crash("mch_old").await.unwrap());
+        assert_eq!(report.signal, Signal::Crash);
+        assert_eq!(h.cluster.captures(), vec!["pnt-1", "pnt-2"]);
+        assert_eq!(report.point, "pnt-1");
+        assert_eq!(report.new_machine, "worker-1-m3");
+        assert_eq!(h.cluster.starts().len(), 1);
+        assert_eq!(h.guard.current_machine().await, "worker-1-m3");
+    }
+
+    #[tokio::test]
+    async fn stale_crash_report_is_ignored() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+
+        let outcome = h.guard.crash("mch_other").await.unwrap();
+        assert_eq!(outcome, FailoverOutcome::Skipped);
+        assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+        assert!(h.cluster.starts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn tick_detects_dead_worker_and_fences() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+
+        let report = replaced(match h.guard.tick().await.unwrap() {
+            TickOutcome::Failover(outcome) => outcome,
+            other => panic!("expected failover, got {other:?}"),
+        });
+        assert_eq!(report.signal, Signal::DeadWorker);
+        assert_eq!(report.worker, "worker-1");
+        assert_eq!(report.new_machine, "worker-1-m2");
+        assert_eq!(report.point, "pnt-1");
+        assert_eq!(report.fenced_worker.as_deref(), Some("worker-0"));
+        assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0".to_string()]);
+        assert_eq!(h.cluster.running(), vec!["worker-1-m2".to_string()]);
     }
 }
