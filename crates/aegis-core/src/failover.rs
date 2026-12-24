@@ -19,7 +19,7 @@ pub fn healthy_before(points: &[PointRecord], before_seq: u64) -> Vec<&PointReco
         .iter()
         .filter(|p| p.healthy && p.seq <= before_seq)
         .collect();
-    chosen.sort_by(|a, b| b.seq.cmp(&a.seq));
+    chosen.sort_by_key(|p| std::cmp::Reverse(p.seq));
     chosen
 }
 
