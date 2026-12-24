@@ -19,7 +19,10 @@ pub struct PointDisk {
 /// What a replacement machine needs that a point does not carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartRequest {
+    /// Point whose disks are copied for the replacement.
     pub point: PointId,
+    /// Restore the point's memory too (`--point`); false boots from the copied disks only.
+    pub memory: bool,
     pub worker: String,
     pub name: String,
     /// (device name, network id) pairs, such as ("eth0", "net_...").
@@ -84,6 +87,10 @@ impl FakeCluster {
             .dead
             .push(node.to_string());
         self
+    }
+
+    pub fn kill_node(&self, node: &str) {
+        self.state.lock().unwrap().dead.push(node.to_string());
     }
 
     pub fn with_machine(self, machine: MachineInfo) -> Self {
@@ -234,6 +241,7 @@ mod tests {
 
         let request = StartRequest {
             point: point.clone(),
+            memory: true,
             worker: "worker-1".to_string(),
             name: "counter-2".to_string(),
             networks: vec![("eth0".to_string(), "net_1".to_string())],
@@ -255,6 +263,7 @@ mod tests {
         let cluster = FakeCluster::new();
         let request = StartRequest {
             point: "pnt-1".to_string(),
+            memory: true,
             worker: "worker-1".to_string(),
             name: "counter-2".to_string(),
             networks: vec![],

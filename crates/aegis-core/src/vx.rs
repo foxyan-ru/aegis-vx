@@ -174,15 +174,19 @@ fn create_machine_args(
         "machine".to_string(),
         "create".to_string(),
         boot_disk.to_string(),
-        "--point".to_string(),
-        request.point.clone(),
+    ];
+    if request.memory {
+        args.push("--point".to_string());
+        args.push(request.point.clone());
+    }
+    args.extend([
         "--on".to_string(),
         request.worker.clone(),
         "--name".to_string(),
         request.name.clone(),
         "--wait".to_string(),
         "--json".to_string(),
-    ];
+    ]);
     for (device, network) in &request.networks {
         args.push("--net".to_string());
         args.push(format!("{device}={network}"));
@@ -375,6 +379,7 @@ mod tests {
     fn builds_create_machine_args() {
         let request = StartRequest {
             point: "pnt_1".to_string(),
+            memory: true,
             worker: "worker-1".to_string(),
             name: "app-2".to_string(),
             networks: vec![("eth0".to_string(), "net_1".to_string())],
@@ -400,5 +405,20 @@ mod tests {
         .map(String::from)
         .to_vec();
         assert_eq!(create_machine_args(&request, "dsk_copy_boot", &blocks), expected);
+    }
+
+    #[test]
+    fn omits_point_for_disk_only_boot() {
+        let request = StartRequest {
+            point: "pnt_1".to_string(),
+            memory: false,
+            worker: "worker-1".to_string(),
+            name: "app-2".to_string(),
+            networks: vec![],
+        };
+        let args = create_machine_args(&request, "dsk_copy_boot", &[]);
+        assert!(!args.iter().any(|arg| arg == "--point"));
+        assert!(!args.iter().any(|arg| arg == "pnt_1"));
+        assert_eq!(args[0..3], ["machine", "create", "dsk_copy_boot"]);
     }
 }
