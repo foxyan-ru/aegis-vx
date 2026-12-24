@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_core::protocol::{CrashReport, TriggerRequest};
+use aegis_core::protocol::{CrashReport, TriggerRequest, WhoIsResponse};
 use anyhow::{Context, Result};
 use axum::{
     extract::{ConnectInfo, State},
@@ -114,6 +114,38 @@ fn read_config(path: Option<&Path>) -> Result<bool> {
     Ok(true)
 }
 
+async fn whois_handler(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Result<Json<WhoIsResponse>, StatusCode> {
+    let caller = caller_address(peer.ip());
+    let Some(who_is) = &state.who_is else {
+        tracing::error!(
+            caller = %caller,
+            "rejecting WhoIs lookup: --worker socket is not configured"
+        );
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    match who_is.machine_for(&caller).await {
+        Ok(Some(machine_id)) => Ok(Json(WhoIsResponse { machine_id })),
+        Ok(None) => {
+            tracing::warn!(
+                caller = %caller,
+                "WhoIs lookup rejected: caller is not a machine on this worker"
+            );
+            Err(StatusCode::NOT_FOUND)
+        }
+        Err(error) => {
+            tracing::error!(
+                caller = %caller,
+                error = %error,
+                "WhoIs lookup failed"
+            );
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+
 async fn report(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -218,6 +250,7 @@ async fn report(
 fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/whois", get(whois_handler))
         .route("/report", post(report))
         .with_state(state)
 }
@@ -297,7 +330,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    use aegis_core::protocol::EventRecord;
+    use aegis_core::protocol::{EventRecord, WhoIsResponse};
     use axum::http::HeaderMap;
     use tokio::net::TcpListener;
 
@@ -445,6 +478,51 @@ mod tests {
             crash_url("http://10.64.255.200:9090/crash"),
             "http://10.64.255.200:9090/crash"
         );
+    }
+
+    #[tokio::test]
+    async fn tells_the_caller_which_machine_it_is() {
+        let (who_is, seen) = fake_who_is(Ok(Some("mch_test".to_string())));
+        let trigger_url = spawn_trigger(test_state(Some(who_is), None, None)).await;
+
+        let response = test_client()
+            .get(format!("{trigger_url}/whois"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: WhoIsResponse = response.json().await.unwrap();
+        assert_eq!(body.machine_id, "mch_test");
+        assert_eq!(*seen.lock().unwrap(), vec!["127.0.0.1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn whois_reports_unknown_callers_and_unavailable_workers() {
+        let (who_is, _) = fake_who_is(Ok(None));
+        let unknown_trigger = spawn_trigger(test_state(Some(who_is), None, None)).await;
+        let response = test_client()
+            .get(format!("{unknown_trigger}/whois"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let (who_is, _) = fake_who_is(Err("worker socket unavailable".to_string()));
+        let failing_trigger = spawn_trigger(test_state(Some(who_is), None, None)).await;
+        let response = test_client()
+            .get(format!("{failing_trigger}/whois"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let missing_trigger = spawn_trigger(test_state(None, None, None)).await;
+        let response = test_client()
+            .get(format!("{missing_trigger}/whois"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
