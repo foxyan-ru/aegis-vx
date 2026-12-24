@@ -18,7 +18,6 @@ pub struct TriggerRequest {
     pub events: Vec<EventRecord>,
 }
 
-/// Returned by the trigger service after resolving the caller's machine via WhoIs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WhoIsResponse {
     pub machine_id: String,
