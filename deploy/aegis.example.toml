@@ -17,6 +17,15 @@ discover_interval_secs = 5
 # vx_bin = "vx"
 # virtax_api = "http://127.0.0.1:7400"
 
+# Dead-worker fencing via the EC2 API (StopInstances + DescribeInstances using
+# IMDSv2 role credentials on ctl). The ctl instance role needs
+# ec2:StopInstances and ec2:DescribeInstances restricted to the worker ids.
+# Without this block guardiand only logs fence requests (not safe for real use).
+# ec2_region = "eu-north-1"
+# [worker_instances]
+# worker-0 = "i-REPLACE_WITH_WORKER_0_INSTANCE_ID"
+# worker-1 = "i-REPLACE_WITH_WORKER_1_INSTANCE_ID"
+
 # Routes restored on every replacement.
 [[routes]]
 port = "30000"

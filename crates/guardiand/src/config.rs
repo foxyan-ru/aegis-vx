@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use aegis_core::engine::RouteSpec;
+use aegis_core::fence::validate_instance_id;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
@@ -38,6 +40,12 @@ pub struct Config {
     pub discover_interval_secs: u64,
     #[serde(default)]
     pub routes: Vec<RouteConfig>,
+    /// Region of the worker EC2 instances (enables the EC2 fencer when set).
+    #[serde(default)]
+    pub ec2_region: Option<String>,
+    /// Worker name -> EC2 instance id map; required when `ec2_region` is set.
+    #[serde(default)]
+    pub worker_instances: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,6 +97,29 @@ impl Config {
                 bail!("route guest_port must not be zero");
             }
         }
+        match (&self.ec2_region, self.worker_instances.is_empty()) {
+            (None, true) => {}
+            (None, false) => bail!("worker_instances requires ec2_region"),
+            (Some(region), _) => {
+                if region.trim().is_empty() {
+                    bail!("ec2_region must not be empty");
+                }
+                if self.worker_instances.is_empty() {
+                    bail!("ec2_region requires a [worker_instances] map");
+                }
+                for worker in &self.workers {
+                    let Some(instance_id) = self.worker_instances.get(worker) else {
+                        bail!("worker_instances is missing worker {worker:?}");
+                    };
+                    validate_instance_id(worker, instance_id)?;
+                }
+                for worker in self.worker_instances.keys() {
+                    if !self.workers.contains(worker) {
+                        bail!("worker_instances has unknown worker {worker:?}");
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -134,6 +165,11 @@ mod tests {
             probe_url = "http://10.0.1.10:30000/health"
             probe_timeout_ms = 1500
             discover_interval_secs = 3
+            ec2_region = "eu-north-1"
+
+            [worker_instances]
+            worker-0 = "i-0123456789abcdef0"
+            worker-1 = "i-0123456789abcdef1"
 
             [[routes]]
             port = "30000"
@@ -152,6 +188,11 @@ mod tests {
         );
         assert_eq!(config.probe_timeout_ms, 1500);
         assert_eq!(config.discover_interval_secs, 3);
+        assert_eq!(config.ec2_region.as_deref(), Some("eu-north-1"));
+        assert_eq!(
+            config.worker_instances.get("worker-0").map(String::as_str),
+            Some("i-0123456789abcdef0")
+        );
         assert_eq!(
             config.route_specs(),
             vec![RouteSpec {
@@ -178,6 +219,47 @@ mod tests {
         assert!(config.routes.is_empty());
         assert_eq!(config.probe_timeout_ms, 2000);
         assert_eq!(config.discover_interval_secs, 5);
+        assert_eq!(config.ec2_region, None);
+        assert!(config.worker_instances.is_empty());
+    }
+
+    #[test]
+    fn validates_ec2_fencing_config() {
+        let base = r#"
+            workers = ["worker-0", "worker-1"]
+            probe_url = "http://10.0.1.10:30000/health"
+        "#;
+        assert!(Config::parse(base).is_ok());
+
+        let valid = format!(
+            "{base}\nec2_region = \"eu-north-1\"\n[worker_instances]\nworker-0 = \"i-0123456789abcdef0\"\nworker-1 = \"i-0123456789abcdef1\"\n"
+        );
+        let config = Config::parse(&valid).unwrap();
+        assert_eq!(config.ec2_region.as_deref(), Some("eu-north-1"));
+        assert_eq!(config.worker_instances.len(), 2);
+
+        let region_without_map = format!("{base}\nec2_region = \"eu-north-1\"\n");
+        assert!(Config::parse(&region_without_map).is_err());
+
+        let map_without_region = format!(
+            "{base}\n[worker_instances]\nworker-0 = \"i-0123456789abcdef0\"\nworker-1 = \"i-0123456789abcdef1\"\n"
+        );
+        assert!(Config::parse(&map_without_region).is_err());
+
+        let missing_worker = format!(
+            "{base}\nec2_region = \"eu-north-1\"\n[worker_instances]\nworker-0 = \"i-0123456789abcdef0\"\n"
+        );
+        assert!(Config::parse(&missing_worker).is_err());
+
+        let unknown_worker = format!(
+            "{base}\nec2_region = \"eu-north-1\"\n[worker_instances]\nworker-0 = \"i-0123456789abcdef0\"\nworker-1 = \"i-0123456789abcdef1\"\nworker-9 = \"i-0123456789abcdef9\"\n"
+        );
+        assert!(Config::parse(&unknown_worker).is_err());
+
+        let bad_instance = format!(
+            "{base}\nec2_region = \"eu-north-1\"\n[worker_instances]\nworker-0 = \"not-an-id\"\nworker-1 = \"i-0123456789abcdef1\"\n"
+        );
+        assert!(Config::parse(&bad_instance).is_err());
     }
 
     #[test]

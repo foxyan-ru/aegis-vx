@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aegis_core::aws::{CredentialsProvider, ImdsCredentials};
 use aegis_core::cluster::{Cluster, MachineInfo};
 use aegis_core::engine::{FailoverOutcome, GuardSpec, MachineGuard, Prober, TickOutcome};
-use aegis_core::fence::{Fencer, LoggingFencer};
+use aegis_core::fence::{Ec2Fencer, Fencer, LoggingFencer};
 use aegis_core::labels::parse_protect_config;
 use aegis_core::probe::HttpProber;
 use aegis_core::protocol::CrashReport;
@@ -262,6 +263,27 @@ fn spawn_guard(
     });
 }
 
+fn build_fencer(config: &Config) -> Result<Arc<dyn Fencer>> {
+    let Some(region) = &config.ec2_region else {
+        tracing::warn!(
+            "ec2_region is not configured; dead-worker fencing uses the logging placeholder"
+        );
+        return Ok(Arc::new(LoggingFencer));
+    };
+    let credentials: Arc<dyn CredentialsProvider> = Arc::new(ImdsCredentials::new()?);
+    let fencer = Ec2Fencer::new(
+        region.as_str(),
+        config.worker_instances.clone(),
+        credentials,
+    )?;
+    tracing::info!(
+        region = %region,
+        workers = ?config.worker_instances.keys().collect::<Vec<_>>(),
+        "dead-worker fencing via EC2 StopInstances (IMDSv2 credentials)"
+    );
+    Ok(Arc::new(fencer))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -276,7 +298,7 @@ async fn main() -> Result<()> {
         vx = vx.with_api(api);
     }
     let cluster: Arc<dyn Cluster> = Arc::new(vx);
-    let fencer: Arc<dyn Fencer> = Arc::new(LoggingFencer);
+    let fencer = build_fencer(config.as_ref())?;
     let prober: Arc<dyn Prober> = Arc::new(
         HttpProber::new(config.probe_url.as_str())?
             .with_timeout(Duration::from_millis(config.probe_timeout_ms)),
