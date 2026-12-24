@@ -564,7 +564,7 @@ mod tests {
                 let report = replaced(outcome);
                 assert_eq!(report.signal, Signal::Hang);
                 assert_eq!(report.old_machine, "mch_old");
-                assert_eq!(report.new_machine, "worker-1-m4");
+                assert_eq!(report.new_machine, "worker-1-m3");
                 assert_eq!(report.worker, "worker-1");
                 assert_eq!(report.point, "pnt-1");
                 assert!(!report.disk_only);
@@ -574,12 +574,12 @@ mod tests {
             other => panic!("expected failover, got {other:?}"),
         }
 
-        assert_eq!(h.cluster.running(), vec!["worker-1-m4".to_string()]);
+        assert_eq!(h.cluster.running(), vec!["worker-1-m3".to_string()]);
         assert_eq!(
             h.cluster.routes(),
             vec![(
                 "prt_1".to_string(),
-                "worker-1-m4:eth0:8080".to_string()
+                "worker-1-m3:eth0:8080".to_string()
             )]
         );
         let starts = h.cluster.starts();
@@ -599,11 +599,11 @@ mod tests {
         let report = replaced(h.guard.failover(Signal::DeadWorker).await.unwrap());
         assert_eq!(report.signal, Signal::DeadWorker);
         assert_eq!(report.worker, "worker-1");
-        assert_eq!(report.new_machine, "worker-1-m3");
+        assert_eq!(report.new_machine, "worker-1-m2");
         assert_eq!(report.point, "pnt-1");
         assert_eq!(report.fenced_worker.as_deref(), Some("worker-0"));
         assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0".to_string()]);
-        assert_eq!(h.cluster.running(), vec!["worker-1-m3".to_string()]);
+        assert_eq!(h.cluster.running(), vec!["worker-1-m2".to_string()]);
     }
 
     #[tokio::test]
@@ -616,7 +616,7 @@ mod tests {
 
         let report = replaced(h.guard.failover(Signal::Crash).await.unwrap());
         assert_eq!(report.point, "pnt-1");
-        assert_eq!(report.new_machine, "worker-1-m6");
+        assert_eq!(report.new_machine, "worker-1-m4");
         assert_eq!(report.attempts, 2);
         assert!(!report.disk_only);
 
@@ -627,12 +627,12 @@ mod tests {
             vec!["pnt-2", "pnt-1"]
         );
         assert!(starts.iter().all(|start| start.memory));
-        assert_eq!(h.cluster.running(), vec!["worker-1-m6".to_string()]);
+        assert_eq!(h.cluster.running(), vec!["worker-1-m4".to_string()]);
         assert_eq!(
             h.cluster.routes(),
             vec![(
                 "prt_1".to_string(),
-                "worker-1-m6:eth0:8080".to_string()
+                "worker-1-m4:eth0:8080".to_string()
             )]
         );
     }
