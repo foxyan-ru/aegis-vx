@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Force-stop a worker EC2 instance to test dead-worker failover and fencing.
-# Usage: WORKER_INSTANCE_ID=i-... ./chaos/kill_worker.sh
+# Ask guardiand to fence a worker through EC2 StopInstances and wait until stopped.
+# Usage: WORKER=worker-0 AEGIS_GUARD_URL=http://10.0.1.10:9090 AEGIS_ADMIN_TOKEN=... ./chaos/kill_worker.sh
 set -euo pipefail
-: "${WORKER_INSTANCE_ID:?set WORKER_INSTANCE_ID to the EC2 instance id of worker-0}"
-aws ec2 stop-instances --instance-ids "$WORKER_INSTANCE_ID" --force
+: "${WORKER:?set WORKER to the worker name, e.g. worker-0}"
+: "${AEGIS_GUARD_URL:?set AEGIS_GUARD_URL to the guardiand base URL}"
+: "${AEGIS_ADMIN_TOKEN:?set AEGIS_ADMIN_TOKEN to the guardiand admin token}"
+
+curl -fsS --max-time 240 -X POST \
+  -H "x-aegis-admin-token: $AEGIS_ADMIN_TOKEN" \
+  "${AEGIS_GUARD_URL%/}/fence/$WORKER"
+printf 'worker %s fenced\n' "$WORKER"

@@ -1,17 +1,25 @@
 # Draft OCI image for the protected demo machine.
+# Build from the repository root: docker build -f deploy/Dockerfile.demo-vm .
 # Expects Linux release binaries built in CI (`cargo build --workspace --release`).
-# The crash catcher and core_pattern wiring are added on day 29 (see PLAN.md §7.3).
 FROM debian:bookworm-slim
 
 RUN useradd --create-home --uid 10001 aegis
 
 COPY target/release/demo-app /usr/local/bin/demo-app
 COPY target/release/aegis-agent /usr/local/bin/aegis-agent
+COPY deploy/demo-vm-entrypoint.sh /usr/local/bin/demo-vm-entrypoint
+
+RUN ln -s /usr/local/bin/aegis-agent /usr/local/bin/aegis \
+    && chmod 0755 /usr/local/bin/demo-vm-entrypoint \
+    && mkdir -p /var/crash \
+    && chown aegis:aegis /var/crash
 
 ENV AEGIS_DEMO_BIND=0.0.0.0:8080 \
-    AEGIS_AGENT_BIND=0.0.0.0:9100
+    AEGIS_AGENT_BIND=0.0.0.0:9100 \
+    AEGIS_TRIGGER_URL=http://10.64.255.200:7000 \
+    AEGIS_CRASH_DIR=/var/crash
 
 EXPOSE 8080 9100
 USER aegis
 
-ENTRYPOINT ["/usr/local/bin/demo-app"]
+ENTRYPOINT ["/usr/local/bin/demo-vm-entrypoint"]

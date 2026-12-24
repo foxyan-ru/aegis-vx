@@ -14,7 +14,7 @@ use aegis_core::protocol::CrashReport;
 use aegis_core::vx::VxCluster;
 use anyhow::Result;
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
@@ -40,12 +40,18 @@ struct Args {
     /// Shared token expected in the x-aegis-token header
     #[arg(long, env = "AEGIS_TRIGGER_TOKEN")]
     trigger_token: String,
+
+    /// Operator token for POST /fence/{worker}, sent as x-aegis-admin-token
+    #[arg(long, env = "AEGIS_ADMIN_TOKEN")]
+    admin_token: Option<String>,
 }
 
 #[derive(Clone)]
 struct AppState {
     token: String,
+    admin_token: Option<String>,
     guards: Registry,
+    fencer: Arc<dyn Fencer>,
 }
 
 async fn health() -> &'static str {
@@ -111,6 +117,36 @@ async fn crash_handler(
         }
         Err(err) => {
             tracing::error!(machine = %report.machine_id, error = %err, "crash failover failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}
+
+async fn fence_handler(
+    State(state): State<AppState>,
+    Path(worker): Path<String>,
+    headers: HeaderMap,
+) -> StatusCode {
+    let Some(expected) = state.admin_token.as_deref() else {
+        tracing::warn!("fence request refused: admin token is not configured");
+        return StatusCode::SERVICE_UNAVAILABLE;
+    };
+    let supplied = headers
+        .get("x-aegis-admin-token")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if supplied != expected {
+        tracing::warn!(worker = %worker, "fence request refused: invalid admin token");
+        return StatusCode::UNAUTHORIZED;
+    }
+    tracing::warn!(worker = %worker, "fencing worker on operator request");
+    match state.fencer.fence(&worker).await {
+        Ok(()) => {
+            tracing::info!(worker = %worker, "worker fenced");
+            StatusCode::ACCEPTED
+        }
+        Err(err) => {
+            tracing::error!(worker = %worker, error = %err, "fencing worker failed");
             StatusCode::INTERNAL_SERVER_ERROR
         }
     }
@@ -304,29 +340,37 @@ async fn main() -> Result<()> {
             .with_timeout(Duration::from_millis(config.probe_timeout_ms)),
     );
     let registry: Registry = Arc::new(Mutex::new(Vec::new()));
+    let admin_token = args
+        .admin_token
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty());
 
     tracing::info!(
         bind = %args.bind,
         probe_url = %config.probe_url,
         workers = ?config.workers,
+        fence_enabled = admin_token.is_some(),
         "guardiand starting"
     );
 
     tokio::spawn(discovery_loop(
         config,
         cluster,
-        fencer,
+        fencer.clone(),
         prober,
         registry.clone(),
     ));
 
     let state = AppState {
         token: args.trigger_token,
+        admin_token,
         guards: registry,
+        fencer,
     };
     let app = Router::new()
         .route("/health", get(health))
         .route("/crash", post(crash_handler))
+        .route("/fence/{worker}", post(fence_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(&args.bind).await?;
@@ -334,4 +378,121 @@ async fn main() -> Result<()> {
     tracing::info!(%addr, "crash webhook listening");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use axum::http::HeaderValue;
+
+    struct FakeFencer {
+        calls: Arc<Mutex<Vec<String>>>,
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl Fencer for FakeFencer {
+        async fn fence(&self, worker: &str) -> Result<()> {
+            self.calls.lock().unwrap().push(worker.to_string());
+            if self.fail {
+                anyhow::bail!("ec2 stop failed");
+            }
+            Ok(())
+        }
+    }
+
+    fn state(admin_token: Option<&str>, fencer: Arc<dyn Fencer>) -> AppState {
+        AppState {
+            token: "crash-secret".to_string(),
+            admin_token: admin_token.map(str::to_string),
+            guards: Arc::new(Mutex::new(Vec::new())),
+            fencer,
+        }
+    }
+
+    fn admin_headers(token: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(token) = token {
+            headers.insert(
+                "x-aegis-admin-token",
+                HeaderValue::from_str(token).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[tokio::test]
+    async fn fences_a_worker_with_the_admin_token() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let fencer: Arc<dyn Fencer> = Arc::new(FakeFencer {
+            calls: calls.clone(),
+            fail: false,
+        });
+
+        let status = fence_handler(
+            State(state(Some("admin-secret"), fencer)),
+            Path("worker-1".to_string()),
+            admin_headers(Some("admin-secret")),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(*calls.lock().unwrap(), vec!["worker-1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn rejects_fence_requests_without_a_valid_admin_token() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let fencer: Arc<dyn Fencer> = Arc::new(FakeFencer {
+            calls: calls.clone(),
+            fail: false,
+        });
+
+        let missing = fence_handler(
+            State(state(Some("admin-secret"), fencer.clone())),
+            Path("worker-0".to_string()),
+            admin_headers(None),
+        )
+        .await;
+        assert_eq!(missing, StatusCode::UNAUTHORIZED);
+
+        let wrong = fence_handler(
+            State(state(Some("admin-secret"), fencer.clone())),
+            Path("worker-0".to_string()),
+            admin_headers(Some("wrong-secret")),
+        )
+        .await;
+        assert_eq!(wrong, StatusCode::UNAUTHORIZED);
+
+        let disabled = fence_handler(
+            State(state(None, fencer)),
+            Path("worker-0".to_string()),
+            admin_headers(Some("admin-secret")),
+        )
+        .await;
+        assert_eq!(disabled, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reports_fencer_failures() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let fencer: Arc<dyn Fencer> = Arc::new(FakeFencer {
+            calls: calls.clone(),
+            fail: true,
+        });
+
+        let status = fence_handler(
+            State(state(Some("admin-secret"), fencer)),
+            Path("worker-0".to_string()),
+            admin_headers(Some("admin-secret")),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(*calls.lock().unwrap(), vec!["worker-0".to_string()]);
+    }
 }
