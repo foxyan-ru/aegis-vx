@@ -195,6 +195,10 @@ fn create_machine_args(
         args.push("--block".to_string());
         args.push(format!("{name}={disk}"));
     }
+    for (key, value) in &request.labels {
+        args.push("--label".to_string());
+        args.push(format!("{key}={value}"));
+    }
     args
 }
 
@@ -383,6 +387,7 @@ mod tests {
             worker: "worker-1".to_string(),
             name: "app-2".to_string(),
             networks: vec![("eth0".to_string(), "net_1".to_string())],
+            labels: BTreeMap::from([("ha".to_string(), "true".to_string())]),
         };
         let blocks = vec![("data".to_string(), "dsk_copy_data".to_string())];
         let expected: Vec<String> = [
@@ -401,6 +406,8 @@ mod tests {
             "eth0=net_1",
             "--block",
             "data=dsk_copy_data",
+            "--label",
+            "ha=true",
         ]
         .map(String::from)
         .to_vec();
@@ -415,6 +422,7 @@ mod tests {
             worker: "worker-1".to_string(),
             name: "app-2".to_string(),
             networks: vec![],
+            labels: BTreeMap::new(),
         };
         let args = create_machine_args(&request, "dsk_copy_boot", &[]);
         assert!(!args.iter().any(|arg| arg == "--point"));

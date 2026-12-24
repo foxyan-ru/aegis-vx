@@ -5,6 +5,7 @@ pub mod engine;
 pub mod failover;
 pub mod fence;
 pub mod labels;
+pub mod probe;
 pub mod protect;
 pub mod protocol;
 pub mod vx;

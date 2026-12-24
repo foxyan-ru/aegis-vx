@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
@@ -39,6 +39,8 @@ pub struct GuardSpec {
     pub workers: Vec<String>,
     pub networks: Vec<(String, String)>,
     pub routes: Vec<RouteSpec>,
+    /// Labels the replacement carries, including the `ha.*` protection labels.
+    pub labels: BTreeMap<String, String>,
     /// Healthy points to keep.
     pub keep: usize,
 }
@@ -219,6 +221,7 @@ impl MachineGuard {
             worker: worker.to_string(),
             name: name.to_string(),
             networks: self.spec.networks.clone(),
+            labels: self.spec.labels.clone(),
         };
         let new_machine = self
             .cluster
@@ -495,6 +498,10 @@ mod tests {
                 device: "eth0".to_string(),
                 guest_port: 8080,
             }],
+            labels: BTreeMap::from([
+                ("ha".to_string(), "true".to_string()),
+                ("ha.keep".to_string(), "3".to_string()),
+            ]),
             keep: 3,
         };
         let guard = Arc::new(MachineGuard::new(
@@ -587,6 +594,7 @@ mod tests {
         assert_eq!(starts[0].point, "pnt-1");
         assert!(starts[0].memory);
         assert_eq!(starts[0].name, "counter-r1");
+        assert_eq!(starts[0].labels.get("ha").map(String::as_str), Some("true"));
     }
 
     #[tokio::test]

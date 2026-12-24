@@ -27,6 +27,8 @@ pub struct StartRequest {
     pub name: String,
     /// (device name, network id) pairs, such as ("eth0", "net_...").
     pub networks: Vec<(String, String)>,
+    /// Labels copied from the protected machine so replacements stay protected.
+    pub labels: BTreeMap<String, String>,
 }
 
 /// A machine as listed by the cluster.
@@ -245,6 +247,7 @@ mod tests {
             worker: "worker-1".to_string(),
             name: "counter-2".to_string(),
             networks: vec![("eth0".to_string(), "net_1".to_string())],
+            labels: BTreeMap::from([("ha".to_string(), "true".to_string())]),
         };
         let started = cluster.start_from_point(&request).await.unwrap();
 
@@ -267,6 +270,7 @@ mod tests {
             worker: "worker-1".to_string(),
             name: "counter-2".to_string(),
             networks: vec![],
+            labels: BTreeMap::new(),
         };
         let copy = cluster.start_from_point(&request).await.unwrap();
         cluster
