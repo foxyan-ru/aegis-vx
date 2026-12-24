@@ -56,6 +56,10 @@ impl GrpcWhoIs {
 impl WhoIsLookup for GrpcWhoIs {
     async fn machine_for(&self, address: &str) -> std::result::Result<Option<String>, String> {
         let mut client = Grpc::new(self.channel.clone());
+        client
+            .ready()
+            .await
+            .map_err(|error| format!("WhoIs channel not ready: {error}"))?;
         let request = tonic::Request::new(WhoIsRequest {
             address: address.to_string(),
         });
@@ -118,6 +122,6 @@ mod tests {
     async fn reports_a_missing_worker_socket() {
         let who_is = GrpcWhoIs::connect(Path::new("/nonexistent/aegis-vx-test-worker.sock")).unwrap();
         let error = who_is.machine_for("10.64.0.2").await.unwrap_err();
-        assert!(error.contains("WhoIs failed"), "unexpected error: {error}");
+        assert!(error.contains("WhoIs"), "unexpected error: {error}");
     }
 }
