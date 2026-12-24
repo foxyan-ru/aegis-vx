@@ -58,7 +58,7 @@ The eBPF crate under `bpf/` is built separately with nightly Rust and `bpf-linke
 
 ## Status
 
-Under active development. The workspace, control-plane scaffolding and demo application are in place; failover orchestration, the crash catcher and the eBPF flight recorder are being implemented.
+Under active development. The control-plane daemon, EC2 fencing, trigger WhoIs/forwarding, crash catcher and demo VM image are implemented. The `aya` eBPF flight recorder, live AWS validation and chaos measurements are still in progress.
 
 ## License
 
