@@ -1,0 +1,8 @@
+//! Core library for Aegis-VX: cluster abstraction, checkpoint policy and failover decisions.
+
+pub mod cluster;
+pub mod failover;
+pub mod fence;
+pub mod labels;
+pub mod protect;
+pub mod protocol;

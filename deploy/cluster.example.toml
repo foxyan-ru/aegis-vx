@@ -1,0 +1,46 @@
+# Example virtax cluster.toml for Aegis-VX. Replace placeholders before use.
+# See PLAN.md section 5.3 for the full explanation.
+# Keep real values in a private file; never commit keys or .virtax-state/.
+
+[cluster]
+name_servers = ["1.1.1.1", "8.8.8.8"]
+dead_after = "10s"          # default 30s; lower makes dead-worker detection faster
+
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["10.0.1.10/32"]
+only = [{ from = 30000, to = 32767 }]
+
+[cluster.worker]
+outside = "ens5"
+
+[cluster.worker.storage.pools.data]
+store = "s3"
+endpoint = "https://s3.us-east-1.amazonaws.com"
+bucket = "YOUR-BUCKET"
+prefix = "aegis/data"
+region = "us-east-1"
+size = "256GiB"
+
+[[control]]
+name = "ctl-0"
+ssh = "ubuntu@CTL_PUBLIC_IP"
+at = "10.0.1.10"
+
+[[ingress]]
+name = "ingress-0"
+ssh = "ubuntu@CTL_PUBLIC_IP"
+at = "10.0.1.11"
+addresses = ["10.0.1.10"]
+edge = ["ens5"]
+
+[[worker]]
+name = "worker-0"
+ssh = "ubuntu@W0_PUBLIC_IP"
+at = "10.0.1.20"
+
+[[worker]]
+name = "worker-1"
+ssh = "ubuntu@W1_PUBLIC_IP"
+at = "10.0.1.21"
