@@ -302,7 +302,7 @@ fn spawn_guard(
 fn build_fencer(config: &Config) -> Result<Arc<dyn Fencer>> {
     let Some(region) = &config.ec2_region else {
         tracing::warn!(
-            "ec2_region is not configured; dead-worker fencing uses the logging placeholder"
+            "ec2_region is not configured; dead-worker fencing will fail closed and refuse failover"
         );
         return Ok(Arc::new(LoggingFencer));
     };
@@ -494,5 +494,18 @@ mod tests {
 
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(*calls.lock().unwrap(), vec!["worker-0".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn refuses_to_fence_without_ec2_fencing() {
+        let fencer: Arc<dyn Fencer> = Arc::new(LoggingFencer);
+        let status = fence_handler(
+            State(state(Some("admin-secret"), fencer)),
+            Path("worker-0".to_string()),
+            admin_headers(Some("admin-secret")),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

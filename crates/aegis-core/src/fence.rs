@@ -13,7 +13,7 @@ pub trait Fencer: Send + Sync {
     async fn fence(&self, worker: &str) -> Result<()>;
 }
 
-/// Placeholder fencer used when no EC2 configuration is present.
+/// Fail-closed placeholder used when no EC2 configuration is present.
 #[derive(Debug, Default, Clone)]
 pub struct LoggingFencer;
 
@@ -24,7 +24,7 @@ impl Fencer for LoggingFencer {
             worker,
             "fence requested but EC2 fencing is not configured (logging placeholder)"
         );
-        Ok(())
+        bail!("EC2 fencing is not configured; refusing to report worker {worker:?} as fenced")
     }
 }
 
@@ -261,6 +261,12 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     type Captured = Arc<Mutex<Vec<(String, String, String)>>>;
+
+    #[tokio::test]
+    async fn logging_fencer_fails_closed() {
+        let error = LoggingFencer.fence("worker-0").await.unwrap_err();
+        assert!(error.to_string().contains("not configured"));
+    }
 
     async fn read_request(stream: &mut TcpStream) -> (String, String, String) {
         let mut buf = Vec::new();

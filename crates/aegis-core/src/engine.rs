@@ -470,6 +470,15 @@ mod tests {
         }
     }
 
+    struct FailingFencer;
+
+    #[async_trait]
+    impl Fencer for FailingFencer {
+        async fn fence(&self, worker: &str) -> Result<()> {
+            Err(anyhow::anyhow!("fence refused for {worker}"))
+        }
+    }
+
     /// Healthy unless listed in `unhealthy`; `fail_next_new` makes the next N unseen machines fail once.
     #[derive(Default)]
     struct FakeProber {
@@ -515,11 +524,8 @@ mod tests {
         guard: Arc<MachineGuard>,
     }
 
-    fn harness() -> Harness {
-        let cluster = Arc::new(FakeCluster::new());
-        let fencer = Arc::new(RecordingFencer::default());
-        let prober = Arc::new(FakeProber::default());
-        let spec = GuardSpec {
+    fn spec() -> GuardSpec {
+        GuardSpec {
             machine: "mch_old".to_string(),
             worker: Some("worker-0".to_string()),
             name: "counter".to_string(),
@@ -535,9 +541,15 @@ mod tests {
                 ("ha.keep".to_string(), "3".to_string()),
             ]),
             keep: 3,
-        };
+        }
+    }
+
+    fn harness() -> Harness {
+        let cluster = Arc::new(FakeCluster::new());
+        let fencer = Arc::new(RecordingFencer::default());
+        let prober = Arc::new(FakeProber::default());
         let guard = Arc::new(MachineGuard::new(
-            spec,
+            spec(),
             cluster.clone(),
             fencer.clone(),
             prober.clone(),
@@ -826,6 +838,22 @@ mod tests {
         assert_eq!(outcome, FailoverOutcome::Skipped);
         assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
         assert!(h.cluster.starts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn dead_worker_failover_stops_when_fencing_fails() {
+        let cluster = Arc::new(FakeCluster::new());
+        let prober = Arc::new(FakeProber::default());
+        let fencer: Arc<dyn Fencer> = Arc::new(FailingFencer);
+        let guard = MachineGuard::new(spec(), cluster.clone(), fencer, prober.clone());
+        guard.tick().await.unwrap();
+        prober.fail("mch_old");
+        cluster.kill_node("worker-0");
+
+        let error = guard.failover(Signal::DeadWorker).await.unwrap_err();
+        assert!(error.to_string().contains("fencing worker worker-0"));
+        assert!(cluster.starts().is_empty());
+        assert_eq!(guard.current_machine().await, "mch_old");
     }
 
     #[tokio::test]
