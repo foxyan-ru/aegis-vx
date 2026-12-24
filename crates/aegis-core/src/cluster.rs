@@ -1,10 +1,40 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 pub type MachineId = String;
 pub type PointId = String;
+pub type DiskId = String;
+
+/// One disk of a point, by the name the machine's devices use (`boot`, ...).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointDisk {
+    pub name: String,
+    pub disk: DiskId,
+}
+
+/// What a replacement machine needs that a point does not carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartRequest {
+    pub point: PointId,
+    pub worker: String,
+    pub name: String,
+    /// (device name, network id) pairs, such as ("eth0", "net_...").
+    pub networks: Vec<(String, String)>,
+}
+
+/// A machine as listed by the cluster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineInfo {
+    pub id: MachineId,
+    pub name: String,
+    pub phase: String,
+    pub worker: Option<String>,
+    pub labels: BTreeMap<String, String>,
+}
 
 /// Everything the daemon needs from virtax, behind one trait.
 /// The real implementation shells out to `vx ... --json`; tests use `FakeCluster`.
@@ -12,18 +42,28 @@ pub type PointId = String;
 pub trait Cluster: Send + Sync {
     async fn capture(&self, machine: &str) -> Result<PointId>;
     async fn wait_ready(&self, point: &str) -> Result<()>;
-    async fn start_from_point(&self, point: &str, worker: &str) -> Result<MachineId>;
-    async fn route_port(&self, port: &str, machine: &str) -> Result<()>;
+    async fn point_disks(&self, point: &str) -> Result<Vec<PointDisk>>;
+    async fn copy_disk(&self, disk: &str, name: &str) -> Result<DiskId>;
+    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId>;
+    async fn route_port(&self, port: &str, target: &str) -> Result<()>;
     async fn stop_and_remove(&self, machine: &str) -> Result<()>;
+    async fn remove_point(&self, point: &str) -> Result<()>;
+    async fn list_machines(&self, label: Option<(&str, &str)>) -> Result<Vec<MachineInfo>>;
+    async fn dead_nodes(&self) -> Result<Vec<String>>;
 }
 
 #[derive(Debug, Default)]
 struct FakeState {
     captures: Vec<PointId>,
-    machine_copies: Vec<(PointId, String)>,
+    points: Vec<(PointId, Vec<PointDisk>)>,
+    disk_copies: Vec<(DiskId, String)>,
+    starts: Vec<StartRequest>,
     next_id: u64,
     running: Vec<MachineId>,
-    routes: Vec<(String, MachineId)>,
+    routes: Vec<(String, String)>,
+    removed_points: Vec<PointId>,
+    machines: Vec<MachineInfo>,
+    dead: Vec<String>,
 }
 
 /// In-memory cluster for unit tests.
@@ -37,20 +77,42 @@ impl FakeCluster {
         Self::default()
     }
 
+    pub fn with_dead_node(self, node: &str) -> Self {
+        self.state
+            .lock()
+            .unwrap()
+            .dead
+            .push(node.to_string());
+        self
+    }
+
+    pub fn with_machine(self, machine: MachineInfo) -> Self {
+        self.state.lock().unwrap().machines.push(machine);
+        self
+    }
+
     pub fn captures(&self) -> Vec<PointId> {
         self.state.lock().unwrap().captures.clone()
     }
 
-    pub fn machine_copies(&self) -> Vec<(PointId, String)> {
-        self.state.lock().unwrap().machine_copies.clone()
+    pub fn disk_copies(&self) -> Vec<(DiskId, String)> {
+        self.state.lock().unwrap().disk_copies.clone()
+    }
+
+    pub fn starts(&self) -> Vec<StartRequest> {
+        self.state.lock().unwrap().starts.clone()
     }
 
     pub fn running(&self) -> Vec<MachineId> {
         self.state.lock().unwrap().running.clone()
     }
 
-    pub fn routes(&self) -> Vec<(String, MachineId)> {
+    pub fn routes(&self) -> Vec<(String, String)> {
         self.state.lock().unwrap().routes.clone()
+    }
+
+    pub fn removed_points(&self) -> Vec<PointId> {
+        self.state.lock().unwrap().removed_points.clone()
     }
 }
 
@@ -60,8 +122,15 @@ impl Cluster for FakeCluster {
         let mut state = self.state.lock().unwrap();
         state.next_id += 1;
         let n = state.next_id;
-        let id = format!("pt-{n}");
+        let id = format!("pnt-{n}");
         state.captures.push(id.clone());
+        state.points.push((
+            id.clone(),
+            vec![PointDisk {
+                name: "boot".to_string(),
+                disk: format!("dsk-src-{n}"),
+            }],
+        ));
         Ok(id)
     }
 
@@ -69,24 +138,38 @@ impl Cluster for FakeCluster {
         Ok(())
     }
 
-    async fn start_from_point(&self, point: &str, worker: &str) -> Result<MachineId> {
+    async fn point_disks(&self, point: &str) -> Result<Vec<PointDisk>> {
+        let state = self.state.lock().unwrap();
+        match state.points.iter().find(|(id, _)| id == point) {
+            Some((_, disks)) => Ok(disks.clone()),
+            None => bail!("no such point: {point}"),
+        }
+    }
+
+    async fn copy_disk(&self, disk: &str, name: &str) -> Result<DiskId> {
         let mut state = self.state.lock().unwrap();
         state.next_id += 1;
         let n = state.next_id;
-        let id = format!("{worker}-m{n}");
-        state
-            .machine_copies
-            .push((point.to_string(), worker.to_string()));
+        state.disk_copies.push((disk.to_string(), name.to_string()));
+        Ok(format!("dsk-copy-{n}"))
+    }
+
+    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
+        let mut state = self.state.lock().unwrap();
+        state.next_id += 1;
+        let n = state.next_id;
+        let id = format!("{}-m{n}", request.worker);
+        state.starts.push(request.clone());
         state.running.push(id.clone());
         Ok(id)
     }
 
-    async fn route_port(&self, port: &str, machine: &str) -> Result<()> {
+    async fn route_port(&self, port: &str, target: &str) -> Result<()> {
         self.state
             .lock()
             .unwrap()
             .routes
-            .push((port.to_string(), machine.to_string()));
+            .push((port.to_string(), target.to_string()));
         Ok(())
     }
 
@@ -94,33 +177,118 @@ impl Cluster for FakeCluster {
         self.state.lock().unwrap().running.retain(|m| m != machine);
         Ok(())
     }
+
+    async fn remove_point(&self, point: &str) -> Result<()> {
+        self.state
+            .lock()
+            .unwrap()
+            .removed_points
+            .push(point.to_string());
+        Ok(())
+    }
+
+    async fn list_machines(&self, label: Option<(&str, &str)>) -> Result<Vec<MachineInfo>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .machines
+            .iter()
+            .filter(|machine| match label {
+                Some((key, value)) => machine.labels.get(key).map(String::as_str) == Some(value),
+                None => true,
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn dead_nodes(&self) -> Result<Vec<String>> {
+        Ok(self.state.lock().unwrap().dead.clone())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn machine(id: &str, labels: &[(&str, &str)]) -> MachineInfo {
+        MachineInfo {
+            id: id.to_string(),
+            name: id.to_string(),
+            phase: "running".to_string(),
+            worker: Some("worker-0".to_string()),
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
     #[tokio::test]
     async fn capture_wait_and_start_copy() {
         let cluster = FakeCluster::new();
         let point = cluster.capture("counter").await.unwrap();
         cluster.wait_ready(&point).await.unwrap();
-        let copy = cluster.start_from_point(&point, "worker-1").await.unwrap();
-        assert_eq!(cluster.captures(), vec!["pt-1".to_string()]);
+
+        let disks = cluster.point_disks(&point).await.unwrap();
+        assert_eq!(disks.len(), 1);
+        let copy = cluster.copy_disk(&disks[0].disk, "counter-2-boot").await.unwrap();
+
+        let request = StartRequest {
+            point: point.clone(),
+            worker: "worker-1".to_string(),
+            name: "counter-2".to_string(),
+            networks: vec![("eth0".to_string(), "net_1".to_string())],
+        };
+        let started = cluster.start_from_point(&request).await.unwrap();
+
+        assert_eq!(cluster.captures(), vec![point]);
         assert_eq!(
-            cluster.machine_copies(),
-            vec![(point, "worker-1".to_string())]
+            cluster.disk_copies(),
+            vec![("dsk-src-1".to_string(), "counter-2-boot".to_string())]
         );
-        assert_eq!(cluster.running(), vec![copy]);
+        assert!(copy.starts_with("dsk-copy-"));
+        assert_eq!(cluster.starts(), vec![request]);
+        assert_eq!(cluster.running(), vec![started]);
     }
 
     #[tokio::test]
     async fn route_and_retire() {
         let cluster = FakeCluster::new();
-        let copy = cluster.start_from_point("pt-1", "worker-1").await.unwrap();
-        cluster.route_port("web", &copy).await.unwrap();
+        let request = StartRequest {
+            point: "pnt-1".to_string(),
+            worker: "worker-1".to_string(),
+            name: "counter-2".to_string(),
+            networks: vec![],
+        };
+        let copy = cluster.start_from_point(&request).await.unwrap();
+        cluster
+            .route_port("prt-1", &format!("{copy}:eth0:8080"))
+            .await
+            .unwrap();
         cluster.stop_and_remove(&copy).await.unwrap();
         assert!(cluster.running().is_empty());
-        assert_eq!(cluster.routes(), vec![("web".to_string(), copy)]);
+        assert_eq!(
+            cluster.routes(),
+            vec![
+                ("prt-1".to_string(), format!("{copy}:eth0:8080")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn prunes_points_and_lists_by_label() {
+        let cluster = FakeCluster::new()
+            .with_machine(machine("mch-1", &[("ha", "true")]))
+            .with_machine(machine("mch-2", &[("ha", "false")]))
+            .with_dead_node("worker-1");
+
+        let protected = cluster.list_machines(Some(("ha", "true"))).await.unwrap();
+        assert_eq!(protected.len(), 1);
+        assert_eq!(protected[0].id, "mch-1");
+        assert_eq!(cluster.list_machines(None).await.unwrap().len(), 2);
+        assert_eq!(cluster.dead_nodes().await.unwrap(), vec!["worker-1"]);
+
+        let point = cluster.capture("mch-1").await.unwrap();
+        cluster.remove_point(&point).await.unwrap();
+        assert_eq!(cluster.removed_points(), vec![point]);
     }
 }

@@ -6,3 +6,4 @@ pub mod fence;
 pub mod labels;
 pub mod protect;
 pub mod protocol;
+pub mod vx;
