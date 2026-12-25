@@ -10,7 +10,11 @@ use serde_json::{json, Value};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
-#[command(name = "demo-app", version, about = "Aegis-VX demo app: stateful in-memory counter")]
+#[command(
+    name = "demo-app",
+    version,
+    about = "Aegis-VX demo app: stateful in-memory counter"
+)]
 struct Args {
     #[arg(long, env = "AEGIS_DEMO_BIND", default_value = "0.0.0.0:8080")]
     bind: String,
@@ -44,7 +48,9 @@ async fn simulate_crash() -> &'static str {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let args = Args::parse();

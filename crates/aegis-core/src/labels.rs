@@ -25,7 +25,10 @@ pub fn parse_protect_config(labels: &BTreeMap<String, String>) -> ProtectConfig 
     if let Some(value) = labels.get("ha") {
         cfg.enabled = value == "true";
     }
-    if let Some(secs) = labels.get("ha.interval").and_then(|v| v.parse::<u64>().ok()) {
+    if let Some(secs) = labels
+        .get("ha.interval")
+        .and_then(|v| v.parse::<u64>().ok())
+    {
         if secs > 0 {
             cfg.interval_secs = secs;
         }

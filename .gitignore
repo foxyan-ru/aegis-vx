@@ -5,3 +5,5 @@
 .virtax-state/
 *.pem
 *.key
+.aegis-lab/
+incident-*.json

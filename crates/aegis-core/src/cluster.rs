@@ -17,7 +17,7 @@ pub struct PointDisk {
 }
 
 /// What a replacement machine needs that a point does not carry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartRequest {
     /// Point whose disks are copied for the replacement.
     pub point: PointId,
@@ -45,6 +45,10 @@ pub struct MachineInfo {
 /// The real implementation shells out to `vx ... --json`; tests use `FakeCluster`.
 #[async_trait]
 pub trait Cluster: Send + Sync {
+    async fn confirm_placement(&self, machine: &str, worker: &str) -> Result<()>;
+    async fn alive(&self, worker: &str) -> Result<bool>;
+    async fn stop(&self, machine: &str) -> Result<()>;
+    async fn route_target(&self, port: &str) -> Result<String>;
     async fn capture(&self, machine: &str) -> Result<PointId>;
     async fn wait_ready(&self, point: &str) -> Result<()>;
     async fn point_disks(&self, point: &str) -> Result<Vec<PointDisk>>;
@@ -69,6 +73,9 @@ struct FakeState {
     removed_points: Vec<PointId>,
     machines: Vec<MachineInfo>,
     dead: Vec<String>,
+    route_error: bool,
+    lost_reply: bool,
+    pub stop_error: bool,
 }
 
 /// In-memory cluster for unit tests.
@@ -83,14 +90,19 @@ impl FakeCluster {
     }
 
     pub fn with_dead_node(self, node: &str) -> Self {
-        self.state
-            .lock()
-            .unwrap()
-            .dead
-            .push(node.to_string());
+        self.state.lock().unwrap().dead.push(node.to_string());
         self
     }
 
+    pub fn lose_create_reply(&self) {
+        self.state.lock().unwrap().lost_reply = true;
+    }
+    pub fn route_failure(&self, value: bool) {
+        self.state.lock().unwrap().route_error = value;
+    }
+    pub fn stop_failure(&self, value: bool) {
+        self.state.lock().unwrap().stop_error = value;
+    }
     pub fn kill_node(&self, node: &str) {
         self.state.lock().unwrap().dead.push(node.to_string());
     }
@@ -127,6 +139,27 @@ impl FakeCluster {
 
 #[async_trait]
 impl Cluster for FakeCluster {
+    async fn confirm_placement(&self, _machine: &str, _worker: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn alive(&self, worker: &str) -> Result<bool> {
+        Ok(!self.dead_nodes().await?.iter().any(|w| w == worker))
+    }
+    async fn stop(&self, machine: &str) -> Result<()> {
+        if self.state.lock().unwrap().stop_error {
+            bail!("unconfirmed stop")
+        }
+        self.stop_and_remove(machine).await
+    }
+    async fn route_target(&self, port: &str) -> Result<String> {
+        Ok(self
+            .routes()
+            .into_iter()
+            .rev()
+            .find(|r| r.0 == port)
+            .map(|r| r.1)
+            .unwrap_or_else(|| "mch_old:eth0:8080".into()))
+    }
     async fn capture(&self, _machine: &str) -> Result<PointId> {
         let mut state = self.state.lock().unwrap();
         state.next_id += 1;
@@ -170,10 +203,23 @@ impl Cluster for FakeCluster {
         let id = format!("{}-m{n}", request.worker);
         state.starts.push(request.clone());
         state.running.push(id.clone());
+        state.machines.push(MachineInfo {
+            id: id.clone(),
+            name: request.name.clone(),
+            phase: "running".into(),
+            worker: Some(request.worker.clone()),
+            labels: request.labels.clone(),
+        });
+        if std::mem::take(&mut state.lost_reply) {
+            bail!("lost reply")
+        }
         Ok(id)
     }
 
     async fn route_port(&self, port: &str, target: &str) -> Result<()> {
+        if self.state.lock().unwrap().route_error {
+            bail!("route error");
+        }
         self.state
             .lock()
             .unwrap()
@@ -239,7 +285,10 @@ mod tests {
 
         let disks = cluster.point_disks(&point).await.unwrap();
         assert_eq!(disks.len(), 1);
-        let copy = cluster.copy_disk(&disks[0].disk, "counter-2-boot").await.unwrap();
+        let copy = cluster
+            .copy_disk(&disks[0].disk, "counter-2-boot")
+            .await
+            .unwrap();
 
         let request = StartRequest {
             point: point.clone(),
@@ -281,9 +330,7 @@ mod tests {
         assert!(cluster.running().is_empty());
         assert_eq!(
             cluster.routes(),
-            vec![
-                ("prt-1".to_string(), format!("{copy}:eth0:8080")),
-            ]
+            vec![("prt-1".to_string(), format!("{copy}:eth0:8080")),]
         );
     }
 

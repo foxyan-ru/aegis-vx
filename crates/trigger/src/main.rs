@@ -258,7 +258,9 @@ fn router(state: AppState) -> Router {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let args = Args::parse();
@@ -272,9 +274,7 @@ async fn main() -> Result<()> {
         .guardiand_url
         .map(|url| url.trim().trim_end_matches('/').to_string())
         .filter(|url| !url.is_empty());
-    let token = args
-        .token
-        .filter(|token| !token.trim().is_empty());
+    let token = args.token.filter(|token| !token.trim().is_empty());
     let forward_timeout_secs = args.forward_timeout_secs.max(1);
 
     if who_is.is_none() {
@@ -561,8 +561,12 @@ mod tests {
     async fn rejects_a_caller_that_is_not_a_machine_on_this_worker() {
         let (guard_url, received) = spawn_guard_mock(StatusCode::ACCEPTED).await;
         let (who_is, seen) = fake_who_is(Ok(None));
-        let trigger_url =
-            spawn_trigger(test_state(Some(who_is), Some(guard_url), Some("shared-secret"))).await;
+        let trigger_url = spawn_trigger(test_state(
+            Some(who_is),
+            Some(guard_url),
+            Some("shared-secret"),
+        ))
+        .await;
 
         let response = test_client()
             .post(format!("{trigger_url}/report"))
@@ -579,8 +583,12 @@ mod tests {
     async fn rejects_a_report_when_whois_fails() {
         let (guard_url, received) = spawn_guard_mock(StatusCode::ACCEPTED).await;
         let (who_is, _) = fake_who_is(Err("worker socket unavailable".to_string()));
-        let trigger_url =
-            spawn_trigger(test_state(Some(who_is), Some(guard_url), Some("shared-secret"))).await;
+        let trigger_url = spawn_trigger(test_state(
+            Some(who_is),
+            Some(guard_url),
+            Some("shared-secret"),
+        ))
+        .await;
 
         let response = test_client()
             .post(format!("{trigger_url}/report"))
@@ -609,9 +617,12 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
         let (who_is, _) = fake_who_is(Ok(Some("mch_test".to_string())));
-        let without_token =
-            spawn_trigger(test_state(Some(who_is), Some("http://127.0.0.1:1".to_string()), None))
-                .await;
+        let without_token = spawn_trigger(test_state(
+            Some(who_is),
+            Some("http://127.0.0.1:1".to_string()),
+            None,
+        ))
+        .await;
         let response = test_client()
             .post(format!("{without_token}/report"))
             .json(&sample_request())
@@ -636,8 +647,12 @@ mod tests {
     async fn returns_bad_gateway_when_guardiand_refuses_the_report() {
         let (guard_url, received) = spawn_guard_mock(StatusCode::INTERNAL_SERVER_ERROR).await;
         let (who_is, _) = fake_who_is(Ok(Some("mch_test".to_string())));
-        let trigger_url =
-            spawn_trigger(test_state(Some(who_is), Some(guard_url), Some("shared-secret"))).await;
+        let trigger_url = spawn_trigger(test_state(
+            Some(who_is),
+            Some(guard_url),
+            Some("shared-secret"),
+        ))
+        .await;
 
         let response = test_client()
             .post(format!("{trigger_url}/report"))

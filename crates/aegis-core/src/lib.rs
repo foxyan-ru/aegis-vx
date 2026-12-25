@@ -5,6 +5,7 @@ pub mod cluster;
 pub mod engine;
 pub mod failover;
 pub mod fence;
+mod journal;
 pub mod labels;
 pub mod probe;
 pub mod protect;

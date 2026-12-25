@@ -1,65 +1,94 @@
 # Aegis-VX
 
-Self-healing checkpoint failover and eBPF flight recorder for [virtax](https://virtax.dev) microVMs.
+A Rust controller for testing checkpoint recovery on [Virtax](https://virtax.dev). The project asks whether a stateful application can resume on another worker from a ready Virtax point and serve the same public port after the original worker fails.
 
-## Overview
+**Experimental.** Use a disposable workload on dedicated test workers. The controller can stop an entire EC2 worker and remove machines and disks. Cross-worker recovery and forensic replay have not been validated on a live cluster.
 
-virtax machines run on workers (hypervisor hosts). When a worker fails, the machines on it cannot be started on another worker until that worker returns. Aegis-VX closes that gap and keeps evidence of what went wrong:
+## What works in the source tree
 
-- **Checkpoint failover.** Takes rolling points (a snapshot of memory, CPU, devices and disks) of every machine labelled `ha=true`, waits until each point is ready, keeps only the most recent healthy ones, and removes older points. When a worker dies, it fences the dead worker, starts a replacement from the newest healthy point on a surviving worker, and routes the public port or host to it.
-- **Crash recovery.** On a process crash, saves the failing moment as a forensic crash point before production rolls back to the newest healthy point.
-- **Flight recorder.** An in-VM agent records kernel events (process exec/exit, signals, OOM victims, TCP state changes) into an in-memory ring of the last ~5,000 events, attached to every crash report.
-
-Aegis-VX is **checkpoint failover, not zero-loss high availability**:
-
-- Writes after the last healthy point are lost.
-- Open connections drop; routing a port or host breaks connections already open through it.
-- The replacement machine gets a new private address.
-- Work done since the last point may be repeated.
-
-## Architecture
-
-| Component | Where it runs | Role |
+| Component | Implemented | Still to verify or build |
 | --- | --- | --- |
-| `guardiand` | Cluster control instance | Watches protected machines, runs the checkpoint loop, makes failover decisions, fences dead workers, receives crash reports |
-| `trigger` | Every worker, as a virtax host service | Authenticates crash reports from machines and forwards them to `guardiand` |
-| `aegis-agent` | Inside each protected machine | eBPF flight recorder (Rust `aya`) and crash catcher |
-| `demo-app` | Inside the protected machine | Stateful demo service (in-memory counter) with a crash endpoint |
-| `aegis-core` | Library | Cluster abstraction, checkpoint retention, failover selection, fencing, labels and wire types |
+| [aegis-core](crates/aegis-core/src) | Rust recovery engine, fake cluster, `vx` adapter, point retention and EC2 fencing | Live guest tunnel behavior, partial disk copy cleanup |
+| [guardiand](crates/guardiand/src) | Single-workload discovery, durable phase journal, crash reports and verified cutover | Real controller interruption, worker isolation and rejoin |
+| [trigger](crates/trigger/src) | Worker-side `WhoIs` lookup over gRPC and report forwarding | Service installation and identity checks on both workers |
+| [aegis-agent](crates/aegis-agent/src) | Linux core-pipe catcher and machine identity polling | Restored core validation and eBPF recording. The events endpoint returns an empty list today |
+| [demo-app](crates/demo-app/src) | HTTP counter held entirely in memory | Live comparison of acknowledged writes against restored state |
 
-Protected machines opt in with labels: `ha=true`, `ha.interval=<seconds>`, `ha.keep=<points>`.
+## Run the counter locally
 
-## Repository layout
+With stable Rust and Cargo, run this from the repository root. This smoke test needs neither AWS nor Virtax.
 
-```text
-crates/
-  aegis-core/    shared library: cluster trait, failover policy, fencing, labels, protocol
-  guardiand/     HA control daemon
-  trigger/       worker host service
-  aegis-agent/   in-machine recorder and crash catcher
-  demo-app/      demo application
-deploy/          cluster config example and demo VM image
-chaos/           fault-injection scripts
-bpf/             eBPF flight recorder (aya)
+```bash
+AEGIS_DEMO_BIND=127.0.0.1:8080 cargo run -p demo-app
 ```
+
+In another terminal, check health and change the counter.
+
+```bash
+curl -fsS http://127.0.0.1:8080/health
+curl -fsS -X POST http://127.0.0.1:8080/increment
+curl -fsS http://127.0.0.1:8080/state
+```
+
+A fresh process starts at zero. The first increment and subsequent read should both return `{"counter":1}`. Repeated reads leave the value unchanged. Keep the listener private because the app also exposes a deliberate crash endpoint.
 
 ## Build and test
 
-Requires a Rust stable toolchain with `rustfmt` and `clippy`.
+The [CI workflow](.github/workflows/ci.yml) builds the workspace on Linux. For a local check with rustfmt and Clippy installed, run the following.
 
 ```bash
-cargo fmt --all
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build --workspace --release
 cargo test --workspace
+cargo build --workspace --release
 ```
 
-The eBPF crate under `bpf/` is built separately with nightly Rust and `bpf-linker`.
+The eBPF directory currently contains a [design note](bpf/flight-recorder/README.md). The workspace build produces no BPF object. To package the agent and counter, build Linux binaries compatible with the Debian Bookworm runtime, then run the image build from the same checkout.
 
-## Status
+```bash
+docker build -f deploy/Dockerfile.demo-vm -t aegis-demo:dev .
+```
 
-Under active development. The control-plane daemon, EC2 fencing, trigger WhoIs/forwarding, crash catcher and demo VM image are implemented. The `aya` eBPF flight recorder, live AWS validation and chaos measurements are still in progress.
+Use the image inside a disposable Virtax guest. Its entrypoint changes kernel core-dump settings. Avoid running it as a privileged container on a shared host.
+
+## Test on Virtax
+
+Start with the [AWS preflight](PLAN.md#5-aws-test-cluster) and [manual restore test](PLAN.md#6-validation-gates). Keep the controller off during the manual test. Use one workload, one route and two workers with access to the same pool.
+
+1. Make a private copy of [cluster.example.toml](deploy/cluster.example.toml). Set real addresses, storage and release information. Keep the release default for worker detection during baseline tests.
+2. Configure `vx` on the control host. Check `vx node list`, `vx machine list --json` and `vx port list --json`. Record the public port resource ID separately from the TCP number.
+3. In a private copy of [aegis.example.toml](deploy/aegis.example.toml), set both worker names, the guest network, the routed health URL and one route. Use the port resource ID in `routes.port`. For fencing, configure the actual region and worker instance IDs. See the [IAM requirements](PLAN.md#51-identity-and-networking) for the correct permission scopes.
+4. For a controller startup check, use a lab with **no machines labelled** `ha=true`. Set a nonempty `AEGIS_TRIGGER_TOKEN` privately and leave `AEGIS_ADMIN_TOKEN` unset to disable manual fencing.
+
+```bash
+: "${AEGIS_TRIGGER_TOKEN:?set a private shared token}"
+export AEGIS_TRIGGER_TOKEN
+./target/release/guardiand --state-dir "$HOME/.aegis-lab" --config "$HOME/aegis.toml" --bind 127.0.0.1:9090
+```
+
+From another terminal, `curl -fsS http://127.0.0.1:9090/health` checks that the daemon answers. The endpoint does not verify cluster access. Inspect discovery logs separately. For worker integration, bind to the control host's private address and allow only the workers to reach the webhook. The trigger needs its worker socket, `AEGIS_GUARD_URL` and the matching token.
+
+## Recovery protocol
+
+```text
+monitor → capture evidence when possible → isolate source → restore
+        → probe guest tunnel → move route → verify ingress → retire old VM
+```
+
+The controller checks one labelled machine and one port. It uses `vx machine tunnel` for direct readiness and checks both route ownership and HTTP status after cutover. It acknowledges a crash after saving the report and waiting for the forensic point. Recovery then continues on a controller tick.
+
+Use one persistent, private directory per cluster and workload. Inspect `state.json` for current ownership, checkpoint history, pending phase, cleanup IDs and the last 128 transitions. A second local writer is refused. On restart use the same directory and configuration. Keep fenced workers stopped until the original machine is confirmed retired. Never delete state to bypass an error.
+
+A lost create response is reconciled by the candidate's operation label. If no unique matching machine exists the workflow stops advancing. Inspect the machine list, copied disks and the saved request before manual intervention. A lost route response is reconciled against the actual target. See [design sources and limitations](DESIGN.md).
+
+## Recovery limits
+
+- `ha=true` opts a machine into active management. `ha.interval` defaults to 10 seconds between iterations and `ha.keep` defaults to three healthy points. Capture time increases the actual interval.
+- Restoring memory and disks can lose acknowledged writes after the selected checkpoint. External side effects can repeat. Open connections break and the guest may receive a new address.
+- A disk-only boot loses the in-memory counter. Report it separately from memory restoration.
+- The journal survives process restarts on local storage. The control and ingress host remains a single point of failure. There is no distributed lock or observe-only mode.
+- No measured recovery time or data-loss guarantee is available yet. See the [test protocol](PLAN.md#9-measurement-and-evidence).
 
 ## License
 
-MIT
+[MIT](LICENSE)

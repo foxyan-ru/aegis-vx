@@ -78,9 +78,8 @@ impl HttpProber {
     }
 }
 
-#[async_trait]
-impl Prober for HttpProber {
-    async fn probe(&self, _machine: &str) -> bool {
+impl HttpProber {
+    async fn public(&self) -> bool {
         match self.request().await {
             Ok(()) => true,
             Err(err) => {
@@ -88,6 +87,76 @@ impl Prober for HttpProber {
                 false
             }
         }
+    }
+}
+
+/// Send HTTP over the guest channel. Ingress is checked independently after routing.
+pub struct TunnelProber {
+    pub ingress: HttpProber,
+    pub bin: String,
+    pub api: Option<String>,
+    pub port: u16,
+}
+impl TunnelProber {
+    async fn direct(&self, machine: &str) -> Result<bool> {
+        use std::process::Stdio;
+        let mut cmd = tokio::process::Command::new(&self.bin);
+        if let Some(api) = &self.api {
+            cmd.env("VIRTAX_API", api);
+        }
+        let mut child = cmd
+            .args(["machine", "tunnel", machine, &self.port.to_string()])
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let request = format!(
+            "GET {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            self.ingress.path
+        );
+        let mut input = child.stdin.take().context("missing tunnel stdin")?;
+        input.write_all(request.as_bytes()).await?;
+        let mut stdout = child.stdout.take().context("missing tunnel stdout")?;
+        let mut buf = [0; 64];
+        for i in 0..buf.len() {
+            if stdout.read(&mut buf[i..=i]).await? == 0 {
+                break;
+            }
+            if buf[i] == b'\n' {
+                break;
+            }
+        }
+        let response = String::from_utf8_lossy(&buf);
+        let mut fields = response.split_whitespace();
+        Ok(matches!(fields.next(), Some("HTTP/1.1" | "HTTP/1.0"))
+            && fields
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+                .is_some_and(|status| (200..300).contains(&status)))
+    }
+}
+#[async_trait]
+impl Prober for TunnelProber {
+    async fn probe(&self, machine: &str) -> bool {
+        matches!(
+            tokio::time::timeout(self.ingress.timeout, self.direct(machine)).await,
+            Ok(Ok(true))
+        )
+    }
+    async fn public(&self) -> bool {
+        self.ingress.public().await
+    }
+    async fn ready(&self, machine: &str) -> bool {
+        for attempt in 0..5 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(500 * attempt)).await
+            }
+            if self.probe(machine).await {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -153,10 +222,11 @@ mod tests {
     #[tokio::test]
     async fn probes_healthy_and_unhealthy_responses() {
         let ok = HttpProber::new(listener_responding("200 OK").await).unwrap();
-        assert!(ok.probe("mch_1").await);
+        assert!(ok.public().await);
 
-        let failing = HttpProber::new(listener_responding("503 Service Unavailable").await).unwrap();
-        assert!(!failing.probe("mch_1").await);
+        let failing =
+            HttpProber::new(listener_responding("503 Service Unavailable").await).unwrap();
+        assert!(!failing.public().await);
     }
 
     #[tokio::test]
@@ -165,7 +235,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         let refused = HttpProber::new(format!("http://{addr}/health")).unwrap();
-        assert!(!refused.probe("mch_1").await);
+        assert!(!refused.public().await);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -176,6 +246,33 @@ mod tests {
         let slow = HttpProber::new(format!("http://{addr}/health"))
             .unwrap()
             .with_timeout(Duration::from_millis(50));
-        assert!(!slow.probe("mch_1").await);
+        assert!(!slow.public().await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn guest_tunnel_is_independent_of_routed_health() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("aegis-vx-probe-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"#!/bin/sh
+[ "$*" = 'machine tunnel mch_new 8080' ] || exit 1
+read -r request
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let p = TunnelProber {
+            ingress: HttpProber::new(listener_responding("503 Service Unavailable").await).unwrap(),
+            bin: path.to_str().unwrap().to_owned(),
+            api: None,
+            port: 8080,
+        };
+        assert!(p.probe("mch_new").await);
+        assert!(!p.probe("mch_old").await);
+        assert!(!p.public().await);
+        std::fs::remove_file(path).unwrap();
     }
 }

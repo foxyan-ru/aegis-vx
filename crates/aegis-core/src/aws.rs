@@ -103,9 +103,7 @@ impl CredentialsProvider for ImdsCredentials {
 
         let role_resp = self
             .client
-            .get(format!(
-                "{base}/latest/meta-data/iam/security-credentials/"
-            ))
+            .get(format!("{base}/latest/meta-data/iam/security-credentials/"))
             .header("X-aws-ec2-metadata-token", &token)
             .send()
             .await
@@ -339,17 +337,13 @@ mod tests {
             &credentials,
             unix(1_798_128_000),
         );
-        assert!(
-            signed
-                .authorization
-                .contains("SignedHeaders=content-type;host;x-amz-date,")
-        );
+        assert!(signed
+            .authorization
+            .contains("SignedHeaders=content-type;host;x-amz-date,"));
         assert!(!signed.authorization.contains("x-amz-security-token"));
     }
 
-    async fn read_http_request(
-        stream: &mut tokio::net::TcpStream,
-    ) -> (String, String, String) {
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> (String, String, String) {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 1024];
         let header_end = loop {
@@ -377,8 +371,8 @@ mod tests {
             assert!(n > 0, "client closed before sending body");
             buf.extend_from_slice(&chunk[..n]);
         }
-        let body = String::from_utf8_lossy(&buf[header_end..header_end + content_length])
-            .to_string();
+        let body =
+            String::from_utf8_lossy(&buf[header_end..header_end + content_length]).to_string();
         let request_line = headers.lines().next().unwrap_or_default().to_string();
         (request_line, headers, body)
     }
@@ -403,13 +397,9 @@ mod tests {
                 let lower_headers = headers.to_ascii_lowercase();
                 assert!(body.is_empty());
                 if line.starts_with("PUT /latest/api/token ") {
-                    assert!(
-                        lower_headers.contains("x-aws-ec2-metadata-token-ttl-seconds: 21600")
-                    );
+                    assert!(lower_headers.contains("x-aws-ec2-metadata-token-ttl-seconds: 21600"));
                     respond(&mut stream, 200, "imds-token").await;
-                } else if line
-                    .starts_with("GET /latest/meta-data/iam/security-credentials/ ")
-                {
+                } else if line.starts_with("GET /latest/meta-data/iam/security-credentials/ ") {
                     assert!(lower_headers.contains("x-aws-ec2-metadata-token: imds-token"));
                     respond(&mut stream, 200, "aegis-ctl-role\n").await;
                 } else if line

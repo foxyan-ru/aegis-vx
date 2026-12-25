@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aegis_core::aws::{CredentialsProvider, ImdsCredentials};
-use aegis_core::cluster::{Cluster, MachineInfo};
+use aegis_core::cluster::Cluster;
 use aegis_core::engine::{FailoverOutcome, GuardSpec, MachineGuard, Prober, TickOutcome};
 use aegis_core::fence::{Ec2Fencer, Fencer, LoggingFencer};
 use aegis_core::labels::parse_protect_config;
-use aegis_core::probe::HttpProber;
+use aegis_core::probe::{HttpProber, TunnelProber};
 use aegis_core::protocol::CrashReport;
 use aegis_core::vx::VxCluster;
 use anyhow::Result;
@@ -29,6 +29,10 @@ type Registry = Arc<Mutex<Vec<Arc<MachineGuard>>>>;
 #[derive(Parser, Debug)]
 #[command(name = "guardiand", version, about = "Aegis-VX HA control daemon")]
 struct Args {
+    /// Private, persistent local directory dedicated to this single workload.
+    #[arg(long, env = "AEGIS_STATE_DIR")]
+    state_dir: PathBuf,
+
     /// Path to the Aegis-VX daemon config (aegis.toml, not virtax cluster.toml)
     #[arg(long, env = "AEGIS_CONFIG")]
     config: PathBuf,
@@ -98,26 +102,11 @@ async fn crash_handler(
         return StatusCode::NOT_FOUND;
     };
 
-    match guard.crash(&report.machine_id).await {
-        Ok(FailoverOutcome::Replaced(done)) => {
-            tracing::info!(
-                old = %done.old_machine,
-                new = %done.new_machine,
-                worker = %done.worker,
-                point = %done.point,
-                disk_only = done.disk_only,
-                attempts = done.attempts,
-                "crash failover complete"
-            );
-            StatusCode::ACCEPTED
-        }
-        Ok(FailoverOutcome::Skipped) => {
-            tracing::info!(machine = %report.machine_id, "crash report skipped by guard");
-            StatusCode::ACCEPTED
-        }
+    match guard.accept_crash(&report).await {
+        Ok(()) => StatusCode::ACCEPTED,
         Err(err) => {
-            tracing::error!(machine = %report.machine_id, error = %err, "crash failover failed");
-            StatusCode::INTERNAL_SERVER_ERROR
+            tracing::error!(error=%err,"crash evidence unavailable");
+            StatusCode::SERVICE_UNAVAILABLE
         }
     }
 }
@@ -152,151 +141,82 @@ async fn fence_handler(
     }
 }
 
-async fn discovery_loop(
+async fn discover(
+    config: &Config,
+    cluster: &dyn Cluster,
+    dir: &std::path::Path,
+) -> Result<GuardSpec> {
+    if let Some(spec) = MachineGuard::saved_spec(dir)? {
+        anyhow::ensure!(
+            config.workers == spec.workers
+                && config.networks() == spec.networks
+                && config.route_specs() == spec.routes,
+            "journal configuration changed"
+        );
+        return Ok(spec);
+    }
+    loop {
+        let machines = cluster.list_machines(Some(("ha", "true"))).await?;
+        match machines.as_slice() {
+            [] => tokio::time::sleep(Duration::from_secs(config.discover_interval_secs)).await,
+            [m] => {
+                let protect = parse_protect_config(&m.labels);
+                anyhow::ensure!(
+                    protect.enabled
+                        && m.phase == "running"
+                        && m.worker
+                            .as_ref()
+                            .is_some_and(|w| config.workers.contains(w)),
+                    "expected a running protected workload on a configured worker"
+                );
+                let route = &config.routes[0];
+                anyhow::ensure!(
+                    cluster.route_target(&route.port).await?
+                        == format!("{}:{}:{}", m.id, route.device, route.guest_port),
+                    "initial route mismatch"
+                );
+                return Ok(GuardSpec {
+                    machine: m.id.clone(),
+                    worker: m.worker.clone(),
+                    name: if m.name.is_empty() {
+                        m.id.clone()
+                    } else {
+                        m.name.clone()
+                    },
+                    workers: config.workers.clone(),
+                    networks: config.networks(),
+                    routes: config.route_specs(),
+                    labels: m.labels.clone(),
+                    keep: protect.keep,
+                });
+            }
+            _ => anyhow::bail!("one route requires exactly one protected workload"),
+        }
+    }
+}
+
+async fn control_loop(
     config: Arc<Config>,
     cluster: Arc<dyn Cluster>,
     fencer: Arc<dyn Fencer>,
     prober: Arc<dyn Prober>,
     registry: Registry,
-) {
-    let interval = Duration::from_secs(config.discover_interval_secs);
+    dir: PathBuf,
+) -> Result<()> {
+    let spec = discover(&config, cluster.as_ref(), &dir).await?;
+    let interval = Duration::from_secs(parse_protect_config(&spec.labels).interval_secs);
+    let guard = Arc::new(MachineGuard::new(spec, cluster, fencer, prober).durable(&dir)?);
+    registry.lock().unwrap().push(guard.clone());
     loop {
-        discover_once(&config, &cluster, &fencer, &prober, &registry).await;
+        match guard.tick().await {
+            Ok(TickOutcome::Failover(FailoverOutcome::Replaced(report))) => {
+                tracing::warn!(?report, "promotion verified")
+            }
+            Ok(outcome) => tracing::info!(?outcome, "control tick"),
+            Err(err) => tracing::error!(error=%err,"control tick failed"),
+        }
         tokio::time::sleep(interval).await;
     }
-}
-
-async fn discover_once(
-    config: &Config,
-    cluster: &Arc<dyn Cluster>,
-    fencer: &Arc<dyn Fencer>,
-    prober: &Arc<dyn Prober>,
-    registry: &Registry,
-) {
-    let machines = match cluster.list_machines(Some(("ha", "true"))).await {
-        Ok(machines) => machines,
-        Err(err) => {
-            tracing::warn!(error = %err, "listing protected machines failed");
-            return;
-        }
-    };
-
-    for machine in machines {
-        let protect = parse_protect_config(&machine.labels);
-        if !protect.enabled {
-            continue;
-        }
-        if find_guard(registry, &machine.id).await.is_some() {
-            continue;
-        }
-        spawn_guard(
-            config,
-            cluster.clone(),
-            fencer.clone(),
-            prober.clone(),
-            registry,
-            machine,
-            protect.interval_secs,
-            protect.keep,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_guard(
-    config: &Config,
-    cluster: Arc<dyn Cluster>,
-    fencer: Arc<dyn Fencer>,
-    prober: Arc<dyn Prober>,
-    registry: &Registry,
-    machine: MachineInfo,
-    interval_secs: u64,
-    keep: usize,
-) {
-    let spec = GuardSpec {
-        machine: machine.id.clone(),
-        worker: machine.worker.clone(),
-        name: if machine.name.is_empty() {
-            machine.id.clone()
-        } else {
-            machine.name.clone()
-        },
-        workers: config.workers.clone(),
-        networks: config.networks(),
-        routes: config.route_specs(),
-        labels: machine.labels.clone(),
-        keep,
-    };
-    let guard = Arc::new(MachineGuard::new(spec, cluster, fencer, prober));
-    registry.lock().unwrap().push(guard.clone());
-
-    let interval = Duration::from_secs(interval_secs.max(1));
-    tracing::info!(
-        machine = %machine.id,
-        worker = ?machine.worker,
-        name = %machine.name,
-        interval_secs = interval.as_secs(),
-        keep,
-        "protecting machine"
-    );
-
-    tokio::spawn(async move {
-        let mut incident = false;
-        let mut healthy_after_incident = 0u32;
-        loop {
-            match guard.tick().await {
-                Ok(TickOutcome::Checkpointed {
-                    point,
-                    healthy: true,
-                }) => {
-                    tracing::info!(point = %point, "checkpoint ready and healthy");
-                    if incident {
-                        healthy_after_incident += 1;
-                        if healthy_after_incident >= 3 {
-                            guard.mark_stable().await;
-                            incident = false;
-                            healthy_after_incident = 0;
-                            tracing::info!("replacement stable; incident cleared");
-                        }
-                    }
-                }
-                Ok(TickOutcome::Checkpointed {
-                    point,
-                    healthy: false,
-                }) => {
-                    healthy_after_incident = 0;
-                    tracing::warn!(point = %point, "checkpoint taken but app probe failed");
-                }
-                Ok(TickOutcome::ProbeFailed { consecutive }) => {
-                    healthy_after_incident = 0;
-                    tracing::warn!(consecutive, "health probe failed");
-                }
-                Ok(TickOutcome::Failover(FailoverOutcome::Replaced(report))) => {
-                    incident = true;
-                    healthy_after_incident = 0;
-                    tracing::warn!(
-                        signal = ?report.signal,
-                        old = %report.old_machine,
-                        new = %report.new_machine,
-                        worker = %report.worker,
-                        point = %report.point,
-                        disk_only = report.disk_only,
-                        attempts = report.attempts,
-                        fenced = ?report.fenced_worker,
-                        "failover replaced machine"
-                    );
-                }
-                Ok(TickOutcome::Failover(FailoverOutcome::Skipped)) => {
-                    tracing::info!("failover signal skipped");
-                }
-                Err(err) => {
-                    healthy_after_incident = 0;
-                    tracing::error!(error = %err, "protect tick failed");
-                }
-            }
-            tokio::time::sleep(interval).await;
-        }
-    });
 }
 
 fn build_fencer(config: &Config) -> Result<Arc<dyn Fencer>> {
@@ -323,7 +243,9 @@ fn build_fencer(config: &Config) -> Result<Arc<dyn Fencer>> {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let args = Args::parse();
@@ -335,10 +257,22 @@ async fn main() -> Result<()> {
     }
     let cluster: Arc<dyn Cluster> = Arc::new(vx);
     let fencer = build_fencer(config.as_ref())?;
-    let prober: Arc<dyn Prober> = Arc::new(
-        HttpProber::new(config.probe_url.as_str())?
-            .with_timeout(Duration::from_millis(config.probe_timeout_ms)),
+    anyhow::ensure!(!args.trigger_token.trim().is_empty(), "empty trigger token");
+    anyhow::ensure!(
+        config.routes.len() == 1
+            && config
+                .networks()
+                .iter()
+                .any(|(nic, _)| *nic == config.routes[0].device),
+        "configure one route with an attached network"
     );
+    let prober: Arc<dyn Prober> = Arc::new(TunnelProber {
+        ingress: HttpProber::new(config.probe_url.as_str())?
+            .with_timeout(Duration::from_millis(config.probe_timeout_ms)),
+        bin: config.vx_bin.clone(),
+        api: config.virtax_api.clone(),
+        port: config.routes[0].guest_port,
+    });
     let registry: Registry = Arc::new(Mutex::new(Vec::new()));
     let admin_token = args
         .admin_token
@@ -353,13 +287,14 @@ async fn main() -> Result<()> {
         "guardiand starting"
     );
 
-    tokio::spawn(discovery_loop(
+    let controller = control_loop(
         config,
         cluster,
         fencer.clone(),
         prober,
         registry.clone(),
-    ));
+        args.state_dir,
+    );
 
     let state = AppState {
         token: args.trigger_token,
@@ -376,8 +311,10 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&args.bind).await?;
     let addr = listener.local_addr()?;
     tracing::info!(%addr, "crash webhook listening");
-    axum::serve(listener, app).await?;
-    Ok(())
+    tokio::select! {
+        result=controller=>result,
+        result=axum::serve(listener,app)=>Ok(result?),
+    }
 }
 
 #[cfg(test)]
@@ -416,10 +353,7 @@ mod tests {
     fn admin_headers(token: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(token) = token {
-            headers.insert(
-                "x-aegis-admin-token",
-                HeaderValue::from_str(token).unwrap(),
-            );
+            headers.insert("x-aegis-admin-token", HeaderValue::from_str(token).unwrap());
         }
         headers
     }

@@ -120,7 +120,8 @@ mod tests {
 
     #[tokio::test]
     async fn reports_a_missing_worker_socket() {
-        let who_is = GrpcWhoIs::connect(Path::new("/nonexistent/aegis-vx-test-worker.sock")).unwrap();
+        let who_is =
+            GrpcWhoIs::connect(Path::new("/nonexistent/aegis-vx-test-worker.sock")).unwrap();
         let error = who_is.machine_for("10.64.0.2").await.unwrap_err();
         assert!(error.contains("WhoIs"), "unexpected error: {error}");
     }

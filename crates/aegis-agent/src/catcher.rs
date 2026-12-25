@@ -25,16 +25,9 @@ struct CatcherConfig {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CatcherOutcome {
-    Reported {
-        machine_id: String,
-    },
-    Copied {
-        machine_id: String,
-        core: PathBuf,
-    },
-    CoreFallback {
-        core: PathBuf,
-    },
+    Reported { machine_id: String },
+    Copied { machine_id: String, core: PathBuf },
+    CoreFallback { core: PathBuf },
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -319,7 +312,10 @@ async fn catch_crash<R: AsyncRead + Unpin>(
 mod tests {
     use super::*;
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    };
 
     use axum::{
         extract::State,
@@ -341,10 +337,7 @@ mod tests {
 
     async fn mock_whois(State(state): State<MockTrigger>) -> (StatusCode, Json<WhoIsResponse>) {
         match state.identities.lock().unwrap().pop_front() {
-            Some(machine_id) => (
-                StatusCode::OK,
-                Json(WhoIsResponse { machine_id }),
-            ),
+            Some(machine_id) => (StatusCode::OK, Json(WhoIsResponse { machine_id })),
             None => (
                 StatusCode::NOT_FOUND,
                 Json(WhoIsResponse {

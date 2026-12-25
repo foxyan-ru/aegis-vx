@@ -4,7 +4,7 @@
 
 [cluster]
 name_servers = ["1.1.1.1", "8.8.8.8"]
-dead_after = "10s"          # default 30s; lower makes dead-worker detection faster
+# Use the release default for the initial worker failure baseline.
 
 [[cluster.ranges]]
 name = "ports"
