@@ -19,7 +19,7 @@ discover_interval_secs = 5
 
 # Dead-worker fencing via the EC2 API (StopInstances + DescribeInstances using
 # IMDSv2 role credentials on ctl). The ctl instance role needs
-# ec2:StopInstances and ec2:DescribeInstances restricted to the worker ids.
+# ec2:StopInstances on the worker ARNs and ec2:DescribeInstances on *.
 # Without this block, crash and hang recovery still work, but dead-worker
 # failover fails closed because no real EC2 fence can be proven.
 # ec2_region = "eu-north-1"
@@ -29,6 +29,6 @@ discover_interval_secs = 5
 
 # Routes restored on every replacement.
 [[routes]]
-port = "30000"
+port = "REPLACE_WITH_PORT_RESOURCE_ID"
 device = "eth0"
 guest_port = 8080

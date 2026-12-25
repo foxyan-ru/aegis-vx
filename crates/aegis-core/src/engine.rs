@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use tokio::sync::Mutex;
 
 use crate::cluster::{Cluster, MachineId, PointId, StartRequest};
-use crate::failover::{PointHistory, PointRecord};
+use crate::failover::PointHistory;
 use crate::fence::Fencer;
 
 /// Point-boot attempts allowed in one incident before booting from disks without memory.
@@ -18,10 +18,14 @@ pub const HANG_PROBE_THRESHOLD: u32 = 3;
 #[async_trait]
 pub trait Prober: Send + Sync {
     async fn probe(&self, machine: &str) -> bool;
+    async fn public(&self) -> bool;
+    async fn ready(&self, machine: &str) -> bool {
+        self.probe(machine).await
+    }
 }
 
 /// Where a replacement's traffic should be routed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct RouteSpec {
     pub port: String,
     pub device: String,
@@ -29,7 +33,7 @@ pub struct RouteSpec {
 }
 
 /// One protected machine and how to replace it.
-#[derive(Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct GuardSpec {
     pub machine: MachineId,
     pub worker: Option<String>,
@@ -45,7 +49,7 @@ pub struct GuardSpec {
     pub keep: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     Crash,
     Hang,
@@ -53,14 +57,14 @@ pub enum Signal {
 }
 
 /// What `tick` did on this interval.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum TickOutcome {
     Checkpointed { point: PointId, healthy: bool },
     ProbeFailed { consecutive: u32 },
     Failover(FailoverOutcome),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FailoverReport {
     pub signal: Signal,
     pub old_machine: MachineId,
@@ -73,39 +77,64 @@ pub struct FailoverReport {
     pub fenced_worker: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum FailoverOutcome {
     Replaced(FailoverReport),
     /// The host is healthy or the signal is stale; nothing was done.
     Skipped,
 }
 
-#[derive(Debug, Clone)]
+use crate::journal::Journal;
+use serde::{Deserialize, Serialize};
+impl RouteSpec {
+    fn target(&self, id: &str) -> String {
+        format!("{id}:{}:{}", self.device, self.guest_port)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Incident {
     trouble_seq: u64,
     attempts: usize,
+    used_disk: bool,
     tried_points: BTreeSet<PointId>,
-    last_machine: MachineId,
+    stable: u32,
 }
-
+#[derive(Clone, Debug, Serialize, Deserialize)]
+enum Phase {
+    Monitor,
+    Evidence { signal: Signal, point: String },
+    Isolate(Signal),
+    Restore(Signal),
+    Starting(StartRequest, Signal),
+    Check(StartRequest, Signal, String),
+    Route(StartRequest, Signal, String),
+    Verify(StartRequest, Signal, String),
+}
+#[derive(Serialize, Deserialize)]
 struct GuardState {
+    version: u8,
+    spec: GuardSpec,
     history: PointHistory,
     current_machine: MachineId,
     current_worker: Option<String>,
     consecutive_failures: u32,
     next_replacement: u64,
     incident: Option<Incident>,
+    phase: Phase,
+    cleanup: BTreeSet<String>,
+    last_forensic: Option<String>,
+    transitions: std::collections::VecDeque<(u64, String)>,
 }
 
-/// Drives the checkpoint loop and failover for one protected machine.
 pub struct MachineGuard {
-    spec: GuardSpec,
     cluster: Arc<dyn Cluster>,
     fencer: Arc<dyn Fencer>,
     prober: Arc<dyn Prober>,
+    journal: Option<Journal>,
     state: Mutex<GuardState>,
+    poisoned: std::sync::atomic::AtomicBool,
 }
-
 impl MachineGuard {
     pub fn new(
         spec: GuardSpec,
@@ -114,341 +143,424 @@ impl MachineGuard {
         prober: Arc<dyn Prober>,
     ) -> Self {
         let state = GuardState {
+            version: 1,
             history: PointHistory::new(),
             current_machine: spec.machine.clone(),
             current_worker: spec.worker.clone(),
+            spec,
             consecutive_failures: 0,
             next_replacement: 1,
             incident: None,
+            phase: Phase::Monitor,
+            cleanup: BTreeSet::new(),
+            last_forensic: None,
+            transitions: Default::default(),
         };
         Self {
-            spec,
             cluster,
             fencer,
             prober,
+            journal: None,
             state: Mutex::new(state),
+            poisoned: false.into(),
         }
+    }
+
+    pub fn saved_spec(dir: &std::path::Path) -> Result<Option<GuardSpec>> {
+        Ok(Journal::open(dir)?.read::<GuardState>()?.map(|s| s.spec))
+    }
+
+    pub fn durable(mut self, dir: &std::path::Path) -> Result<Self> {
+        let journal = Journal::open(dir)?;
+        let state = self.state.get_mut();
+        anyhow::ensure!(state.spec.routes.len() == 1, "exactly one route required");
+        if let Some(saved) = journal.read::<GuardState>()? {
+            anyhow::ensure!(
+                saved.version == 1 && saved.spec == state.spec,
+                "journal or workload configuration mismatch"
+            );
+            *state = saved;
+        } else {
+            journal.write("state.json", state)?;
+        }
+        self.journal = Some(journal);
+        Ok(self)
+    }
+
+    fn check(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.poisoned.load(std::sync::atomic::Ordering::SeqCst),
+            "journal unavailable, restart required"
+        );
+        Ok(())
+    }
+
+    fn save(&self, s: &mut GuardState, event: &str) -> Result<()> {
+        self.check()?;
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        s.transitions.push_back((time, event.into()));
+        if s.transitions.len() > 128 {
+            s.transitions.pop_front();
+        }
+        if let Some(j) = &self.journal {
+            if let Err(e) = j.write("state.json", s) {
+                self.poisoned
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     pub async fn current_machine(&self) -> MachineId {
         self.state.lock().await.current_machine.clone()
     }
 
-    /// Clears the crash-loop incident once a replacement has proven stable.
-    pub async fn mark_stable(&self) {
-        self.state.lock().await.incident = None;
+    #[cfg(test)]
+    async fn mark_stable(&self) {
+        self.state.lock().await.incident = None
     }
 
-    /// One protect-loop interval: check for a dead worker, probe, take a point, or fail over after repeated failures.
     pub async fn tick(&self) -> Result<TickOutcome> {
-        let mut state = self.state.lock().await;
-        let current = state.current_machine.clone();
-
-        if let Some(worker) = state.current_worker.clone() {
-            let dead = self.cluster.dead_nodes().await?;
-            if dead.contains(&worker) {
-                let outcome = self.failover_locked(&mut state, Signal::DeadWorker).await?;
-                return Ok(TickOutcome::Failover(outcome));
+        let mut s = self.state.lock().await;
+        self.check()?;
+        if !matches!(s.phase, Phase::Monitor) {
+            return self.resume(&mut s).await.map(TickOutcome::Failover);
+        }
+        let worker = s.current_worker.as_deref().context("unknown worker")?;
+        self.cluster
+            .confirm_placement(&s.current_machine, worker)
+            .await?;
+        if self.cluster.dead_nodes().await?.iter().any(|w| w == worker) {
+            return self
+                .begin(&mut s, Signal::DeadWorker)
+                .await
+                .map(TickOutcome::Failover);
+        }
+        anyhow::ensure!(self.cluster.alive(worker).await?, "unknown worker health");
+        let current = s.current_machine.clone();
+        self.confirm_route(&s, &current).await?;
+        if !self.prober.probe(&current).await {
+            if let Some(i) = &mut s.incident {
+                i.stable = 0
+            }
+            s.consecutive_failures = s.consecutive_failures.saturating_add(1);
+            let consecutive = s.consecutive_failures;
+            self.save(&mut s, "direct probe failed")?;
+            if consecutive < HANG_PROBE_THRESHOLD || self.prober.public().await {
+                return Ok(TickOutcome::ProbeFailed { consecutive });
+            }
+            self.evidence(&mut s, Signal::Hang, None).await?;
+            return self.resume(&mut s).await.map(TickOutcome::Failover);
+        }
+        s.consecutive_failures = 0;
+        let point = self.cluster.capture(&current).await?;
+        if let Err(err) = self.cluster.wait_ready(&point).await {
+            if let Some(i) = &mut s.incident {
+                i.stable = 0;
+            }
+            s.history.record(point, false);
+            self.save(&mut s, "point readiness failed")?;
+            return Err(err);
+        }
+        let healthy = self.prober.probe(&current).await;
+        s.history.record(point.clone(), healthy);
+        if let Some(i) = &mut s.incident {
+            i.stable = if healthy { i.stable + 1 } else { 0 };
+            if i.stable >= 3 {
+                s.incident = None;
             }
         }
-
-        if self.prober.probe(&current).await {
-            state.consecutive_failures = 0;
-            let point = self.cluster.capture(&current).await?;
-            if let Err(err) = self.cluster.wait_ready(&point).await {
-                state.history.record(point, false);
-                self.prune(&mut state).await;
-                return Err(err);
+        self.save(&mut s, "checkpoint observed")?;
+        if s.incident.is_none() {
+            for id in s.history.prune_targets(s.spec.keep) {
+                if self.cluster.remove_point(&id).await.is_ok() {
+                    s.history.forget(&id)
+                }
             }
-            let healthy = self.prober.probe(&current).await;
-            state.history.record(point.clone(), healthy);
-            self.prune(&mut state).await;
-            return Ok(TickOutcome::Checkpointed { point, healthy });
         }
-
-        state.consecutive_failures += 1;
-        let consecutive = state.consecutive_failures;
-        if consecutive < HANG_PROBE_THRESHOLD {
-            return Ok(TickOutcome::ProbeFailed { consecutive });
-        }
-        state.consecutive_failures = 0;
-
-        // Save a hang point for forensics; it is never used for recovery.
-        if let Ok(point) = self.cluster.capture(&current).await {
-            if let Err(err) = self.cluster.wait_ready(&point).await {
-                tracing::warn!(point = %point, error = %err, "hang point did not become ready");
-            }
-            tracing::info!(point = %point, "hang point saved");
-        }
-
-        let outcome = self.failover_locked(&mut state, Signal::Hang).await?;
-        Ok(TickOutcome::Failover(outcome))
+        self.cleanup(&mut s).await;
+        self.save(&mut s, "maintenance")?;
+        Ok(TickOutcome::Checkpointed { point, healthy })
     }
 
-    /// Replace the current machine after a crash, a hang or a dead worker.
-    pub async fn failover(&self, signal: Signal) -> Result<FailoverOutcome> {
-        let mut state = self.state.lock().await;
-        self.failover_locked(&mut state, signal).await
+    async fn cleanup(&self, s: &mut GuardState) {
+        for id in s.cleanup.clone() {
+            if id != s.current_machine && self.cluster.stop_and_remove(&id).await.is_ok() {
+                s.cleanup.remove(&id);
+            }
+        }
     }
 
-    /// Handle a crash report for `machine_id`: save a forensic crash point, then replace the machine.
-    pub async fn crash(&self, machine_id: &str) -> Result<FailoverOutcome> {
-        let mut state = self.state.lock().await;
-        if state.current_machine != machine_id {
+    async fn confirm_route(&self, s: &GuardState, id: &str) -> Result<()> {
+        let r = s.spec.routes.first().context("route required")?;
+        anyhow::ensure!(
+            self.cluster.route_target(&r.port).await? == r.target(id),
+            "unexpected port ownership"
+        );
+        Ok(())
+    }
+
+    async fn evidence(
+        &self,
+        s: &mut GuardState,
+        signal: Signal,
+        report: Option<&crate::protocol::CrashReport>,
+    ) -> Result<()> {
+        let point = self.cluster.capture(&s.current_machine).await?;
+        if let (Some(j), Some(report)) = (&self.journal, report) {
+            anyhow::ensure!(
+                point
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                "invalid point ID"
+            );
+            j.write(&format!("incident-{point}.json"), report)?;
+        }
+        s.phase = Phase::Evidence { signal, point };
+        self.save(s, "evidence captured")?;
+        self.finish_evidence(s).await
+    }
+
+    async fn finish_evidence(&self, s: &mut GuardState) -> Result<()> {
+        if let Phase::Evidence { signal, point } = s.phase.clone() {
+            self.cluster.wait_ready(&point).await?;
+            s.last_forensic = Some(point);
+            s.phase = Phase::Isolate(signal);
+            self.save(s, "evidence ready")?;
+        }
+        Ok(())
+    }
+
+    /// The webhook can acknowledge a durable forensic point before the next control tick.
+    pub async fn accept_crash(&self, report: &crate::protocol::CrashReport) -> Result<()> {
+        let mut s = self.state.lock().await;
+        self.check()?;
+        anyhow::ensure!(
+            s.current_machine == report.machine_id && matches!(s.phase, Phase::Monitor),
+            "stale or duplicate incident"
+        );
+        self.evidence(&mut s, Signal::Crash, Some(report)).await
+    }
+
+    #[cfg(test)]
+    async fn crash(&self, machine_id: &str) -> Result<FailoverOutcome> {
+        let mut s = self.state.lock().await;
+        if s.current_machine != machine_id {
             return Ok(FailoverOutcome::Skipped);
         }
-        let current = state.current_machine.clone();
+        self.evidence(&mut s, Signal::Crash, None).await?;
+        self.resume(&mut s).await
+    }
 
-        // The crash point is forensic only: it is never used as a recovery source.
-        match self.cluster.capture(&current).await {
-            Ok(point) => match self.cluster.wait_ready(&point).await {
-                Ok(()) => tracing::info!(point = %point, "crash point ready"),
-                Err(err) => {
-                    tracing::warn!(point = %point, error = %err, "crash point did not become ready");
+    #[cfg(test)]
+    async fn failover(&self, signal: Signal) -> Result<FailoverOutcome> {
+        let mut s = self.state.lock().await;
+        self.begin(&mut s, signal).await
+    }
+
+    async fn begin(&self, s: &mut GuardState, signal: Signal) -> Result<FailoverOutcome> {
+        s.phase = Phase::Isolate(signal);
+        self.save(s, "failure observed")?;
+        self.resume(s).await
+    }
+
+    async fn resume(&self, s: &mut GuardState) -> Result<FailoverOutcome> {
+        let old = s.current_machine.clone();
+        let source = s.current_worker.clone().context("worker required")?;
+        let r = s.spec.routes.first().context("route required")?.clone();
+        loop {
+            match s.phase.clone() {
+                Phase::Monitor => return Ok(FailoverOutcome::Skipped),
+                Phase::Evidence { .. } => self.finish_evidence(s).await?,
+                Phase::Isolate(mut signal) => {
+                    self.confirm_route(s, &old).await?;
+                    let dead = self.cluster.dead_nodes().await?.contains(&source);
+                    if dead {
+                        signal = Signal::DeadWorker;
+                    }
+                    if signal == Signal::DeadWorker
+                        && (!dead || self.prober.probe(&old).await || self.prober.public().await)
+                    {
+                        s.phase = Phase::Monitor;
+                        self.save(s, "contradictory failure signal")?;
+                        return Ok(FailoverOutcome::Skipped);
+                    }
+                    anyhow::ensure!(
+                        s.history.newest_healthy(s.history.current_seq()).is_some(),
+                        "no healthy point to start from"
+                    );
+                    if dead {
+                        self.cluster.confirm_placement(&old, &source).await?;
+                        self.fencer
+                            .fence(&source)
+                            .await
+                            .with_context(|| format!("fencing worker {source}"))?;
+                    } else {
+                        anyhow::ensure!(
+                            self.cluster.alive(&source).await?,
+                            "unknown worker health"
+                        );
+                        self.cluster.stop(&old).await?;
+                    }
+                    s.incident.get_or_insert_with(|| Incident {
+                        trouble_seq: s.history.current_seq(),
+                        attempts: 0,
+                        used_disk: false,
+                        tried_points: BTreeSet::new(),
+                        stable: 0,
+                    });
+                    s.phase = Phase::Restore(signal);
+                    self.save(s, "source isolated")?;
                 }
-            },
-            Err(err) => {
-                tracing::warn!(machine = %current, error = %err, "failed to capture crash point");
-            }
-        }
-
-        self.failover_locked(&mut state, Signal::Crash).await
-    }
-
-    async fn prune(&self, state: &mut GuardState) {
-        for point in state.history.prune_targets(self.spec.keep) {
-            match self.cluster.remove_point(&point).await {
-                Ok(()) => state.history.forget(&point),
-                Err(err) => {
-                    tracing::warn!(point = %point, error = %err, "failed to remove old point");
+                Phase::Restore(signal) => {
+                    if signal == Signal::DeadWorker {
+                        anyhow::ensure!(
+                            self.cluster.dead_nodes().await?.contains(&source),
+                            "fenced worker rejoined, inspect before continuing"
+                        );
+                    } else {
+                        self.cluster.stop(&old).await?;
+                    }
+                    self.confirm_route(s, &old).await?;
+                    let mut worker = None;
+                    for w in s
+                        .spec
+                        .workers
+                        .iter()
+                        .filter(|w| **w != source)
+                        .chain(std::iter::once(&source))
+                    {
+                        if signal == Signal::DeadWorker && w == &source {
+                            continue;
+                        }
+                        if self.cluster.alive(w).await? {
+                            worker = Some(w.clone());
+                            break;
+                        }
+                    }
+                    let worker = worker.context("no healthy worker")?;
+                    let i = s.incident.as_mut().context("missing incident")?;
+                    let candidates = s.history.candidates(i.trouble_seq);
+                    let latest = candidates.first().context("no healthy point")?;
+                    let candidate = candidates.iter().find(|p| !i.tried_points.contains(&p.id));
+                    let memory = i.attempts < MAX_POINT_ATTEMPTS && candidate.is_some();
+                    anyhow::ensure!(
+                        !i.used_disk && i.attempts <= MAX_POINT_ATTEMPTS,
+                        "retry budget exhausted"
+                    );
+                    i.used_disk = !memory;
+                    let point = if memory {
+                        candidate.unwrap_or(latest)
+                    } else {
+                        latest
+                    }
+                    .id
+                    .clone();
+                    self.cluster.wait_ready(&point).await?;
+                    let name = format!("{}-r{}", s.spec.name, s.next_replacement);
+                    let mut labels = s.spec.labels.clone();
+                    labels.insert(
+                        "aegis.operation".into(),
+                        format!("{}-{}", s.spec.machine, s.next_replacement),
+                    );
+                    let req = StartRequest {
+                        point,
+                        memory,
+                        worker,
+                        name,
+                        networks: s.spec.networks.clone(),
+                        labels,
+                    };
+                    s.next_replacement += 1;
+                    s.phase = Phase::Starting(req.clone(), signal);
+                    self.save(s, "start requested")?;
+                    let id = self.cluster.start_from_point(&req).await?;
+                    s.phase = Phase::Check(req, signal, id);
+                    self.save(s, "candidate created")?;
                 }
-            }
-        }
-    }
-
-    fn replacement_name(&self, state: &mut GuardState) -> String {
-        let name = format!("{}-r{}", self.spec.name, state.next_replacement);
-        state.next_replacement += 1;
-        name
-    }
-
-    async fn cleanup_failed(&self, machine: &str) {
-        if let Err(err) = self.cluster.stop_and_remove(machine).await {
-            tracing::warn!(machine = %machine, error = %err, "failed to remove failed replacement");
-        }
-    }
-
-    /// Copy the point's disks, start a replacement, probe it, route traffic and retire the old machine.
-    async fn try_start(
-        &self,
-        point: &str,
-        memory: bool,
-        worker: &str,
-        name: &str,
-        old_machine: &str,
-    ) -> Result<MachineId> {
-        let request = StartRequest {
-            point: point.to_string(),
-            memory,
-            worker: worker.to_string(),
-            name: name.to_string(),
-            networks: self.spec.networks.clone(),
-            labels: self.spec.labels.clone(),
-        };
-        let new_machine = self
-            .cluster
-            .start_from_point(&request)
-            .await
-            .with_context(|| format!("starting replacement from point {point}"))?;
-
-        if !self.prober.probe(&new_machine).await {
-            self.cleanup_failed(&new_machine).await;
-            bail!("replacement {new_machine} did not pass its probe");
-        }
-
-        for route in &self.spec.routes {
-            let target = format!("{new_machine}:{}:{}", route.device, route.guest_port);
-            if let Err(err) = self.cluster.route_port(&route.port, &target).await {
-                self.cleanup_failed(&new_machine).await;
-                return Err(err.context(format!("routing port {} to {target}", route.port)));
-            }
-        }
-
-        if let Err(err) = self.cluster.stop_and_remove(old_machine).await {
-            tracing::warn!(machine = %old_machine, error = %err, "failed to retire old machine");
-        }
-        Ok(new_machine)
-    }
-
-    async fn failover_locked(
-        &self,
-        state: &mut GuardState,
-        signal: Signal,
-    ) -> Result<FailoverOutcome> {
-        let old_machine = state.current_machine.clone();
-        let dead = self.cluster.dead_nodes().await?;
-
-        let fenced_worker = if signal == Signal::DeadWorker {
-            let worker = state
-                .current_worker
-                .clone()
-                .context("dead-worker failover needs the current worker name")?;
-            if !dead.contains(&worker) {
-                return Ok(FailoverOutcome::Skipped);
-            }
-            // The worker is only fenced when its machine is really unreachable.
-            if self.prober.probe(&old_machine).await {
-                return Ok(FailoverOutcome::Skipped);
-            }
-            self.fencer
-                .fence(&worker)
-                .await
-                .with_context(|| format!("fencing worker {worker}"))?;
-            Some(worker)
-        } else {
-            None
-        };
-
-        let current_worker = state.current_worker.clone().unwrap_or_default();
-        let worker = choose_worker(&self.spec.workers, &dead, &current_worker)
-            .context("no healthy worker available for the replacement")?;
-
-        let mut incident = match state.incident.take() {
-            Some(incident) if incident.last_machine == old_machine => incident,
-            _ => Incident {
-                trouble_seq: state.history.current_seq(),
-                attempts: 0,
-                tried_points: BTreeSet::new(),
-                last_machine: old_machine.clone(),
-            },
-        };
-
-        let candidates: Vec<PointRecord> = state
-            .history
-            .candidates(incident.trouble_seq)
-            .into_iter()
-            .filter(|point| !incident.tried_points.contains(&point.id))
-            .cloned()
-            .collect();
-
-        for point in candidates {
-            if incident.attempts >= MAX_POINT_ATTEMPTS {
-                break;
-            }
-            incident.attempts += 1;
-            let name = self.replacement_name(state);
-            match self
-                .try_start(&point.id, true, &worker, &name, &old_machine)
-                .await
-            {
-                Ok(new_machine) => {
-                    incident.tried_points.insert(point.id.clone());
-                    return Ok(commit(
-                        state,
-                        incident,
+                Phase::Starting(req, signal) => {
+                    let label = &req.labels["aegis.operation"];
+                    let machines = self
+                        .cluster
+                        .list_machines(Some(("aegis.operation", label)))
+                        .await?;
+                    let [m] = machines.as_slice() else {
+                        bail!("ambiguous create {label}, inspect before retry")
+                    };
+                    anyhow::ensure!(
+                        m.name == req.name
+                            && m.worker.as_ref() == Some(&req.worker)
+                            && m.labels.get("aegis.operation") == Some(label)
+                            && m.phase == "running",
+                        "unconfirmed candidate"
+                    );
+                    s.phase = Phase::Check(req, signal, m.id.clone());
+                    self.save(s, "candidate reconciled")?;
+                }
+                Phase::Check(req, signal, id) => {
+                    self.confirm_route(s, &old).await?;
+                    self.cluster.confirm_placement(&id, &req.worker).await?;
+                    if !self.prober.ready(&id).await {
+                        self.cluster.stop_and_remove(&id).await?;
+                        let i = s.incident.as_mut().context("missing incident")?;
+                        i.attempts += 1;
+                        i.tried_points.insert(req.point);
+                        s.phase = Phase::Restore(signal);
+                        self.save(s, "candidate failed readiness")?;
+                        if !req.memory {
+                            bail!("disk boot failed")
+                        }
+                        continue;
+                    }
+                    s.phase = Phase::Route(req, signal, id);
+                    self.save(s, "candidate ready")?;
+                }
+                Phase::Route(req, signal, id) => {
+                    self.cluster.confirm_placement(&id, &req.worker).await?;
+                    let actual = self.cluster.route_target(&r.port).await?;
+                    if actual != r.target(&id) {
+                        anyhow::ensure!(actual == r.target(&old), "route moved externally");
+                        anyhow::ensure!(self.prober.probe(&id).await, "candidate no longer ready");
+                        self.cluster.route_port(&r.port, &r.target(&id)).await?;
+                    }
+                    s.phase = Phase::Verify(req, signal, id);
+                    self.save(s, "route submitted")?;
+                }
+                Phase::Verify(req, signal, id) => {
+                    self.confirm_route(s, &id).await?;
+                    anyhow::ensure!(self.prober.public().await, "public endpoint unavailable");
+                    let i = s.incident.as_mut().context("missing incident")?;
+                    i.attempts += 1;
+                    i.stable = 0;
+                    i.tried_points.insert(req.point.clone());
+                    let report = FailoverReport {
                         signal,
-                        old_machine.clone(),
-                        new_machine,
-                        worker.clone(),
-                        point.id,
-                        false,
-                        fenced_worker.clone(),
-                    ));
+                        old_machine: old.clone(),
+                        new_machine: id.clone(),
+                        worker: req.worker.clone(),
+                        point: req.point,
+                        disk_only: !req.memory,
+                        attempts: i.attempts,
+                        fenced_worker: (signal == Signal::DeadWorker).then_some(source.clone()),
+                    };
+                    s.current_machine = id;
+                    s.current_worker = Some(req.worker);
+                    s.consecutive_failures = 0;
+                    s.cleanup.insert(old.clone());
+                    s.phase = Phase::Monitor;
+                    self.save(s, "promotion verified")?;
+                    self.cleanup(s).await;
+                    self.save(s, "retirement attempted")?;
+                    return Ok(FailoverOutcome::Replaced(report));
                 }
-                Err(err) => {
-                    tracing::warn!(point = %point.id, error = %err, "replacement from point failed");
-                    incident.tried_points.insert(point.id.clone());
-                    state.history.mark_unhealthy(&point.id);
-                }
-            }
-        }
-
-        if incident.attempts == 0 {
-            bail!("no healthy point to start from");
-        }
-
-        // After three point tries (or a failed incident), boot from disks without memory.
-        let source = state
-            .history
-            .newest_healthy(incident.trouble_seq)
-            .or_else(|| {
-                state
-                    .history
-                    .points()
-                    .iter()
-                    .filter(|point| point.seq <= incident.trouble_seq)
-                    .max_by_key(|point| point.seq)
-            })
-            .cloned()
-            .context("no point to copy disks from")?;
-
-        incident.attempts += 1;
-        let name = self.replacement_name(state);
-        match self
-            .try_start(&source.id, false, &worker, &name, &old_machine)
-            .await
-        {
-            Ok(new_machine) => Ok(commit(
-                state,
-                incident,
-                signal,
-                old_machine,
-                new_machine,
-                worker,
-                source.id,
-                true,
-                fenced_worker,
-            )),
-            Err(err) => {
-                state.incident = Some(incident);
-                Err(err.context("disk-only replacement failed"))
             }
         }
     }
 }
-
-fn choose_worker(workers: &[String], dead: &[String], current: &str) -> Option<String> {
-    let alive: Vec<&String> = workers
-        .iter()
-        .filter(|worker| !dead.contains(worker))
-        .collect();
-    alive
-        .iter()
-        .find(|worker| worker.as_str() != current)
-        .or_else(|| alive.first())
-        .map(|worker| worker.as_str().to_string())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit(
-    state: &mut GuardState,
-    mut incident: Incident,
-    signal: Signal,
-    old_machine: MachineId,
-    new_machine: MachineId,
-    worker: String,
-    point: PointId,
-    disk_only: bool,
-    fenced_worker: Option<String>,
-) -> FailoverOutcome {
-    let attempts = incident.attempts;
-    incident.last_machine = new_machine.clone();
-    state.incident = Some(incident);
-    state.current_machine = new_machine.clone();
-    state.current_worker = Some(worker.clone());
-    state.consecutive_failures = 0;
-    FailoverOutcome::Replaced(FailoverReport {
-        signal,
-        old_machine,
-        new_machine,
-        worker,
-        point,
-        disk_only,
-        attempts,
-        fenced_worker,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -499,6 +611,14 @@ mod tests {
 
     #[async_trait]
     impl Prober for FakeProber {
+        async fn public(&self) -> bool {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id != "mch_old" && !self.unhealthy.lock().unwrap().contains(id))
+        }
+
         async fn probe(&self, machine: &str) -> bool {
             if self.unhealthy.lock().unwrap().contains(machine) {
                 return false;
@@ -628,10 +748,7 @@ mod tests {
         assert_eq!(h.cluster.running(), vec!["worker-1-m3".to_string()]);
         assert_eq!(
             h.cluster.routes(),
-            vec![(
-                "prt_1".to_string(),
-                "worker-1-m3:eth0:8080".to_string()
-            )]
+            vec![("prt_1".to_string(), "worker-1-m3:eth0:8080".to_string())]
         );
         let starts = h.cluster.starts();
         assert_eq!(starts.len(), 1);
@@ -654,7 +771,10 @@ mod tests {
         assert_eq!(report.new_machine, "worker-1-m2");
         assert_eq!(report.point, "pnt-1");
         assert_eq!(report.fenced_worker.as_deref(), Some("worker-0"));
-        assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0".to_string()]);
+        assert_eq!(
+            *h.fencer.workers.lock().unwrap(),
+            vec!["worker-0".to_string()]
+        );
         assert_eq!(h.cluster.running(), vec!["worker-1-m2".to_string()]);
     }
 
@@ -675,17 +795,17 @@ mod tests {
         let starts = h.cluster.starts();
         assert_eq!(starts.len(), 2);
         assert_eq!(
-            starts.iter().map(|start| start.point.as_str()).collect::<Vec<_>>(),
+            starts
+                .iter()
+                .map(|start| start.point.as_str())
+                .collect::<Vec<_>>(),
             vec!["pnt-2", "pnt-1"]
         );
         assert!(starts.iter().all(|start| start.memory));
         assert_eq!(h.cluster.running(), vec!["worker-1-m4".to_string()]);
         assert_eq!(
             h.cluster.routes(),
-            vec![(
-                "prt_1".to_string(),
-                "worker-1-m4:eth0:8080".to_string()
-            )]
+            vec![("prt_1".to_string(), "worker-1-m4:eth0:8080".to_string())]
         );
     }
 
@@ -721,7 +841,10 @@ mod tests {
             vec![true, true, true, false]
         );
         assert_eq!(
-            starts.iter().map(|start| start.point.as_str()).collect::<Vec<_>>(),
+            starts
+                .iter()
+                .map(|start| start.point.as_str())
+                .collect::<Vec<_>>(),
             vec!["pnt-3", "pnt-2", "pnt-1", "pnt-3"]
         );
         assert_eq!(h.cluster.running(), vec![report.new_machine.clone()]);
@@ -872,7 +995,120 @@ mod tests {
         assert_eq!(report.new_machine, "worker-1-m2");
         assert_eq!(report.point, "pnt-1");
         assert_eq!(report.fenced_worker.as_deref(), Some("worker-0"));
-        assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0".to_string()]);
+        assert_eq!(
+            *h.fencer.workers.lock().unwrap(),
+            vec!["worker-0".to_string()]
+        );
         assert_eq!(h.cluster.running(), vec!["worker-1-m2".to_string()]);
+    }
+
+    fn tempdir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "aegis-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn reopen(h: &Harness, dir: &std::path::Path) -> Result<MachineGuard> {
+        MachineGuard::new(
+            spec(),
+            h.cluster.clone(),
+            h.fencer.clone(),
+            h.prober.clone(),
+        )
+        .durable(dir)
+    }
+
+    #[tokio::test]
+    async fn restart_after_lost_route_reply_reuses_candidate() {
+        let h = harness();
+        let dir = tempdir("route");
+        let guard = reopen(&h, &dir).unwrap();
+        assert!(reopen(&h, &dir).is_err());
+        guard.tick().await.unwrap();
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        h.cluster.route_failure(true);
+        assert!(guard.failover(Signal::Crash).await.is_err());
+        drop(guard);
+        h.cluster.route_failure(false);
+        h.cluster
+            .route_port("prt_1", "worker-1-m2:eth0:8080")
+            .await
+            .unwrap();
+        let guard = reopen(&h, &dir).unwrap();
+        assert!(matches!(
+            guard.tick().await.unwrap(),
+            TickOutcome::Failover(FailoverOutcome::Replaced(_))
+        ));
+        assert_eq!(guard.current_machine().await, "worker-1-m2");
+        assert_eq!(h.cluster.starts().len(), 1);
+        assert_eq!(h.cluster.routes().len(), 1);
+        assert!(h.cluster.removed_points().is_empty());
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lost_create_reply_reconciles_by_operation_label() {
+        let h = harness();
+        let dir = tempdir("start");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.lose_create_reply();
+        assert!(guard.failover(Signal::Crash).await.is_err());
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(guard.current_machine().await, "worker-1-m2");
+        assert_eq!(h.cluster.starts().len(), 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn source_stop_is_a_required_barrier() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+        h.cluster.stop_failure(true);
+        assert!(h.guard.failover(Signal::Hang).await.is_err());
+        assert!(h.cluster.starts().is_empty());
+        h.cluster.stop_failure(false);
+        h.guard.tick().await.unwrap();
+        assert_eq!(h.cluster.starts().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn crash_ack_precedes_retirement_and_incident_expires() {
+        let h = harness();
+        let dir = tempdir("evidence");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        let report = crate::protocol::CrashReport {
+            machine_id: "mch_old".into(),
+            signal: 6,
+            pid: 12,
+            exe: "counter".into(),
+            timestamp_unix: 1,
+            events: vec![],
+        };
+        guard.accept_crash(&report).await.unwrap();
+        assert!(dir.join("incident-pnt-2.json").is_file());
+        assert!(h.cluster.starts().is_empty());
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        for _ in 0..3 {
+            guard.tick().await.unwrap();
+        }
+        let report = replaced(guard.failover(Signal::Crash).await.unwrap());
+        assert_eq!(report.point, "pnt-6");
+        assert_eq!(report.attempts, 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

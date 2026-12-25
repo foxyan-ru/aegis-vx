@@ -278,7 +278,8 @@ mod tests {
         let zero_timeout = format!("{base}\nprobe_timeout_ms = 0\n");
         assert!(Config::parse(&zero_timeout).is_err());
 
-        let bad_route = format!("{base}\n[[routes]]\nport = \"\"\ndevice = \"eth0\"\nguest_port = 0\n");
+        let bad_route =
+            format!("{base}\n[[routes]]\nport = \"\"\ndevice = \"eth0\"\nguest_port = 0\n");
         assert!(Config::parse(&bad_route).is_err());
     }
 }

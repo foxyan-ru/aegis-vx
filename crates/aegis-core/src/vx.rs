@@ -51,9 +51,9 @@ impl VxCluster {
         cmd.args(args);
         cmd.kill_on_drop(true);
 
-        let output = cmd
-            .output()
+        let output = tokio::time::timeout(std::time::Duration::from_secs(90), cmd.output())
             .await
+            .context("vx deadline exceeded, outcome unknown")?
             .with_context(|| format!("spawning `{}`", self.bin))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -106,29 +106,30 @@ fn parse_point_disks(json: &str) -> Result<Vec<PointDisk>> {
     Ok(view.disks)
 }
 
+fn workers(json: &str, health: &str) -> Result<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(json)?;
+    let mut names = Vec::new();
+    for m in v["members"].as_array().context("missing node list")? {
+        let name = m
+            .pointer("/node/worker/name")
+            .or_else(|| m.pointer("/worker/name"))
+            .or_else(|| {
+                if m["kind"] == "worker" {
+                    m.get("name")
+                } else {
+                    None
+                }
+            });
+        if m["health"] == health {
+            if let Some(name) = name.and_then(|n| n.as_str()) {
+                names.push(name.to_owned())
+            }
+        }
+    }
+    Ok(names)
+}
 fn parse_dead_nodes(json: &str) -> Result<Vec<String>> {
-    #[derive(Deserialize)]
-    struct NodeMember {
-        name: String,
-        #[serde(default)]
-        kind: String,
-        #[serde(default)]
-        health: String,
-    }
-
-    #[derive(Deserialize)]
-    struct NodeList {
-        #[serde(default)]
-        members: Vec<NodeMember>,
-    }
-
-    let list: NodeList = serde_json::from_str(json).context("parsing vx node list output")?;
-    Ok(list
-        .members
-        .into_iter()
-        .filter(|node| node.health == "dead" && (node.kind.is_empty() || node.kind == "worker"))
-        .map(|node| node.name)
-        .collect())
+    workers(json, "dead")
 }
 
 fn parse_machines(json: &str) -> Result<Vec<MachineInfo>> {
@@ -147,7 +148,6 @@ fn parse_machines(json: &str) -> Result<Vec<MachineInfo>> {
 
     #[derive(Deserialize)]
     struct MachineList {
-        #[serde(default)]
         machines: Vec<MachineView>,
     }
 
@@ -204,10 +204,57 @@ fn create_machine_args(
 
 #[async_trait]
 impl Cluster for VxCluster {
+    async fn confirm_placement(&self, machine: &str, worker: &str) -> Result<()> {
+        let v: serde_json::Value =
+            serde_json::from_str(&self.run(&["machine", "get", machine, "--json"]).await?)?;
+        anyhow::ensure!(
+            v["id"] == machine
+                && v["on"] == worker
+                && v["moving"].is_null()
+                && v["arriving"].is_null()
+                && v["labels"]["ha"] == "true",
+            "machine placement or ownership changed"
+        );
+        Ok(())
+    }
+    async fn alive(&self, worker: &str) -> Result<bool> {
+        Ok(
+            workers(&self.run(&["node", "list", "--json"]).await?, "alive")?
+                .iter()
+                .any(|w| w == worker),
+        )
+    }
+    async fn route_target(&self, port: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Target {
+            machine: String,
+            net: String,
+            port: u16,
+        }
+        #[derive(Deserialize)]
+        struct Port {
+            id: String,
+            to: Target,
+        }
+        let p: Port = serde_json::from_str(&self.run(&["port", "get", port, "--json"]).await?)?;
+        anyhow::ensure!(p.id == port, "configure the public port ID");
+        Ok(format!("{}:{}:{}", p.to.machine, p.to.net, p.to.port))
+    }
+    async fn stop(&self, machine: &str) -> Result<()> {
+        let phase = || async {
+            let v: serde_json::Value =
+                serde_json::from_str(&self.run(&["machine", "get", machine, "--json"]).await?)?;
+            Ok::<_, anyhow::Error>(v["phase"] == "stopped" && v["wanted"] == "stopped")
+        };
+        if !phase().await? {
+            self.run(&["machine", "stop", machine, "--force", "--wait"])
+                .await?;
+            anyhow::ensure!(phase().await?, "source stop not confirmed");
+        }
+        Ok(())
+    }
     async fn capture(&self, machine: &str) -> Result<PointId> {
-        let out = self
-            .run(&["machine", "capture", machine, "--json"])
-            .await?;
+        let out = self.run(&["machine", "capture", machine, "--json"]).await?;
         parse_id(&out)
     }
 
@@ -260,13 +307,15 @@ impl Cluster for VxCluster {
     }
 
     async fn stop_and_remove(&self, machine: &str) -> Result<()> {
-        // A machine on a dead worker (or stuck) may refuse to stop; remove is still attempted.
-        if let Err(err) = self
-            .run(&["machine", "stop", machine, "--force", "--wait"])
-            .await
+        if !self
+            .list_machines(None)
+            .await?
+            .iter()
+            .any(|m| m.id == machine)
         {
-            tracing::debug!(machine, error = %err, "stop before remove failed");
+            return Ok(());
         }
+        self.stop(machine).await?;
         self.run(&["machine", "remove", machine, "--disks", "all"])
             .await?;
         Ok(())
@@ -332,9 +381,7 @@ mod tests {
                 },
             ]
         );
-        assert!(parse_point_disks(r#"{"id":"pnt_x"}"#)
-            .unwrap()
-            .is_empty());
+        assert!(parse_point_disks(r#"{"id":"pnt_x"}"#).unwrap().is_empty());
     }
 
     #[test]
@@ -372,8 +419,14 @@ mod tests {
         assert_eq!(machines[0].name, "app");
         assert_eq!(machines[0].phase, "running");
         assert_eq!(machines[0].worker.as_deref(), Some("worker-0"));
-        assert_eq!(machines[0].labels.get("ha").map(String::as_str), Some("true"));
-        assert_eq!(machines[0].labels.get("ha.interval").map(String::as_str), Some("5"));
+        assert_eq!(
+            machines[0].labels.get("ha").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            machines[0].labels.get("ha.interval").map(String::as_str),
+            Some("5")
+        );
         assert_eq!(machines[1].name, "");
         assert!(machines[1].worker.is_none());
         assert!(machines[1].labels.is_empty());
@@ -411,7 +464,10 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        assert_eq!(create_machine_args(&request, "dsk_copy_boot", &blocks), expected);
+        assert_eq!(
+            create_machine_args(&request, "dsk_copy_boot", &blocks),
+            expected
+        );
     }
 
     #[test]

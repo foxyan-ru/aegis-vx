@@ -1,7 +1,7 @@
 use crate::cluster::PointId;
 
 /// One rolling point of a protected machine.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PointRecord {
     pub id: PointId,
     pub seq: u64,
@@ -24,7 +24,7 @@ pub fn healthy_before(points: &[PointRecord], before_seq: u64) -> Vec<&PointReco
 }
 
 /// Rolling points of one protected machine, in capture order.
-#[derive(Debug, Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
 pub struct PointHistory {
     points: Vec<PointRecord>,
     next_seq: u64,

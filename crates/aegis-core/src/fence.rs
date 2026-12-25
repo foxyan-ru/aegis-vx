@@ -93,7 +93,8 @@ impl Ec2Fencer {
     }
 
     fn apply_endpoint(&mut self, endpoint: &str) -> Result<()> {
-        let url = Url::parse(endpoint).with_context(|| format!("invalid EC2 endpoint {endpoint:?}"))?;
+        let url =
+            Url::parse(endpoint).with_context(|| format!("invalid EC2 endpoint {endpoint:?}"))?;
         let scheme = url.scheme();
         if scheme != "https" && scheme != "http" {
             bail!("unsupported EC2 endpoint scheme {scheme:?}");
@@ -104,9 +105,7 @@ impl Ec2Fencer {
         if url.query().is_some() || url.fragment().is_some() {
             bail!("EC2 endpoint must not include a query or fragment");
         }
-        let hostname = url
-            .host_str()
-            .context("EC2 endpoint is missing a host")?;
+        let hostname = url.host_str().context("EC2 endpoint is missing a host")?;
         let host = match url.port() {
             Some(port) => format!("{hostname}:{port}"),
             None => hostname.to_string(),
@@ -151,10 +150,7 @@ impl Ec2Fencer {
         let status = response.status();
         let text = response.text().await.context("reading EC2 API response")?;
         if !status.is_success() {
-            bail!(
-                "EC2 API returned {status}: {}",
-                snippet(&text)
-            );
+            bail!("EC2 API returned {status}: {}", snippet(&text));
         }
         Ok(text)
     }
@@ -201,9 +197,8 @@ impl Fencer for Ec2Fencer {
         let instance_id = self.instance_id_for(worker)?;
         let credentials = self.credentials.credentials().await?;
         tracing::info!(worker, instance_id, "fencing worker via EC2 StopInstances");
-        let body = format!(
-            "Action=StopInstances&InstanceId.1={instance_id}&Version={EC2_API_VERSION}"
-        );
+        let body =
+            format!("Action=StopInstances&InstanceId.1={instance_id}&Version={EC2_API_VERSION}");
         self.call_ec2(&credentials, body).await?;
         self.wait_until_stopped(&credentials, instance_id).await?;
         tracing::info!(worker, instance_id, "worker EC2 instance is stopped");
@@ -222,10 +217,12 @@ pub fn validate_instance_id(worker: &str, instance_id: &str) -> Result<()> {
 }
 
 fn parse_instance_state(xml: &str) -> Result<String> {
-    let start = xml
-        .find("<instanceState>")
-        .with_context(|| format!("DescribeInstances response has no instanceState: {}", snippet(xml)))?
-        + "<instanceState>".len();
+    let start = xml.find("<instanceState>").with_context(|| {
+        format!(
+            "DescribeInstances response has no instanceState: {}",
+            snippet(xml)
+        )
+    })? + "<instanceState>".len();
     let rest = &xml[start..];
     let end = rest
         .find("</instanceState>")
@@ -324,7 +321,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let captured: Captured = Arc::new(Mutex::new(Vec::new()));
-        let states = Arc::new(Mutex::new(states.into_iter().map(String::from).collect::<VecDeque<_>>()));
+        let states = Arc::new(Mutex::new(
+            states
+                .into_iter()
+                .map(String::from)
+                .collect::<VecDeque<_>>(),
+        ));
         let captured_server = Arc::clone(&captured);
         let handle = tokio::spawn(async move {
             loop {
@@ -359,16 +361,14 @@ mod tests {
     }
 
     fn test_fencer(port: u16) -> Ec2Fencer {
-        let credentials: Arc<dyn CredentialsProvider> = Arc::new(StaticCredentials(AwsCredentials {
-            access_key_id: "AKIDTEST".to_string(),
-            secret_access_key: "secret-test".to_string(),
-            session_token: Some("session-token-test".to_string()),
-        }));
+        let credentials: Arc<dyn CredentialsProvider> =
+            Arc::new(StaticCredentials(AwsCredentials {
+                access_key_id: "AKIDTEST".to_string(),
+                secret_access_key: "secret-test".to_string(),
+                session_token: Some("session-token-test".to_string()),
+            }));
         let mut instances = BTreeMap::new();
-        instances.insert(
-            "worker-0".to_string(),
-            "i-0123456789abcdef0".to_string(),
-        );
+        instances.insert("worker-0".to_string(), "i-0123456789abcdef0".to_string());
         Ec2Fencer::new("eu-north-1", instances, credentials)
             .unwrap()
             .with_endpoint(&format!("http://127.0.0.1:{port}/"))
@@ -392,9 +392,7 @@ mod tests {
             "Action=StopInstances&InstanceId.1=i-0123456789abcdef0&Version=2016-11-15"
         );
         let stop_headers = requests[0].1.to_ascii_lowercase();
-        assert!(stop_headers.contains(
-            "authorization: aws4-hmac-sha256 credential=akidtest/"
-        ));
+        assert!(stop_headers.contains("authorization: aws4-hmac-sha256 credential=akidtest/"));
         assert!(stop_headers.contains("x-amz-security-token: session-token-test"));
         assert!(stop_headers.contains("content-type: application/x-www-form-urlencoded"));
         assert!(stop_headers.contains("x-amz-date: "));
@@ -464,11 +462,12 @@ mod tests {
 
     #[test]
     fn built_fencer_uses_regional_endpoint() {
-        let credentials: Arc<dyn CredentialsProvider> = Arc::new(StaticCredentials(AwsCredentials {
-            access_key_id: "AKIDTEST".to_string(),
-            secret_access_key: "secret-test".to_string(),
-            session_token: None,
-        }));
+        let credentials: Arc<dyn CredentialsProvider> =
+            Arc::new(StaticCredentials(AwsCredentials {
+                access_key_id: "AKIDTEST".to_string(),
+                secret_access_key: "secret-test".to_string(),
+                session_token: None,
+            }));
         let fencer = Ec2Fencer::new("eu-north-1", BTreeMap::new(), credentials).unwrap();
         assert_eq!(fencer.endpoint, "https://ec2.eu-north-1.amazonaws.com/");
         assert_eq!(fencer.host, "ec2.eu-north-1.amazonaws.com");
