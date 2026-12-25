@@ -54,3 +54,144 @@ jobs:
           cargo test --locked -p aegis-agent --features bpftime
           cargo build --locked --release -p aegis-agent --features bpftime
           EXPECT_POLICY=bpftime python3 tests/recorder.py target/release
+
+  package:
+    name: package Linux release
+    needs: check
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust stable with musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: package
+
+      - name: Build release binaries
+        run: |
+          cargo build --locked --workspace --release
+          cargo build --locked --release -p trigger --target x86_64-unknown-linux-musl
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push trigger host-service image
+        id: trigger
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.trigger
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/aegis-trigger:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Aegis-VX crash-report trigger host service
+          provenance: false
+          sbom: false
+
+      - name: Build and push demo guest image
+        id: demo
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.demo-vm
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/aegis-demo:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Aegis-VX protected demo guest
+          provenance: false
+          sbom: false
+
+      - name: Smoke test packaged binaries and images
+        env:
+          OWNER: ${{ github.repository_owner }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          target/release/guardiand --version
+          target/release/aegis-agent --version
+          target/release/demo-app --version
+          target/x86_64-unknown-linux-musl/release/trigger --version
+          docker run --rm --network=none "ghcr.io/${OWNER}/aegis-trigger:${COMMIT}" --version
+          docker run --rm --network=none --entrypoint /usr/local/bin/aegis-agent \
+            "ghcr.io/${OWNER}/aegis-demo:${COMMIT}" --version
+
+      - name: Write manifest and checksum bundle
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TRIGGER_DIGEST: ${{ steps.trigger.outputs.digest }}
+          DEMO_DIGEST: ${{ steps.demo.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$TRIGGER_DIGEST"
+          test -n "$DEMO_DIGEST"
+          version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          short="${GITHUB_SHA::12}"
+          name="aegis-vx-${short}"
+          mkdir -p "dist/${name}"
+          cp target/release/guardiand target/release/aegis-agent target/release/demo-app "dist/${name}/"
+          cp target/x86_64-unknown-linux-musl/release/trigger "dist/${name}/"
+          (
+            cd "dist/${name}"
+            sha256sum guardiand aegis-agent demo-app trigger > SHA256SUMS
+          )
+          jq -n \
+            --arg version "$version" \
+            --arg commit "$GITHUB_SHA" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg ref "$GITHUB_REF" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg owner "$OWNER" \
+            --arg trigger_digest "$TRIGGER_DIGEST" \
+            --arg demo_digest "$DEMO_DIGEST" \
+            '{
+              project: "Aegis-VX",
+              version: $version,
+              recorder: "rust",
+              commit: $commit,
+              repository: $repository,
+              ref: $ref,
+              run_id: $run_id,
+              built_at: $built_at,
+              binaries: ["guardiand", "aegis-agent", "demo-app", "trigger"],
+              images: {
+                trigger: ("ghcr.io/" + $owner + "/aegis-trigger@" + $trigger_digest),
+                demo: ("ghcr.io/" + $owner + "/aegis-demo@" + $demo_digest)
+              }
+            }' > "dist/${name}/release.json"
+          tar -C dist -czf "dist/${name}.tar.gz" "$name"
+          cp "dist/${name}/release.json" dist/release.json
+          cp "dist/${name}/SHA256SUMS" dist/SHA256SUMS
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-vx-${{ github.sha }}
+          path: |
+            dist/aegis-vx-*.tar.gz
+            dist/release.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
