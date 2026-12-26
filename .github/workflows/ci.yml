@@ -55,9 +55,22 @@ jobs:
           cargo build --locked --release -p aegis-agent --features bpftime
           EXPECT_POLICY=bpftime python3 tests/recorder.py target/release
 
+  local-lab:
+    name: Isolated Docker lab
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and run without external networking
+        run: |
+          docker build -t aegis-vx:lab -f deploy/Dockerfile.lab .
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=32m --cap-drop=ALL --security-opt no-new-privileges aegis-vx:lab
+
   package:
     name: package Linux release
-    needs: check
+    needs: [check, local-lab]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
