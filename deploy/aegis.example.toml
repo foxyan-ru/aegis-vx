@@ -17,15 +17,8 @@ discover_interval_secs = 5
 # vx_bin = "vx"
 # virtax_api = "http://127.0.0.1:7400"
 
-# Dead-worker fencing via the EC2 API (StopInstances + DescribeInstances using
-# IMDSv2 role credentials on ctl). The ctl instance role needs
-# ec2:StopInstances on the worker ARNs and ec2:DescribeInstances on *.
-# Without this block, crash and hang recovery still work, but dead-worker
-# failover fails closed because no real EC2 fence can be proven.
-# ec2_region = "eu-north-1"
-# [worker_instances]
-# worker-0 = "i-REPLACE_WITH_WORKER_0_INSTANCE_ID"
-# worker-1 = "i-REPLACE_WITH_WORKER_1_INSTANCE_ID"
+# This lab leaves external fencing unconfigured. The daemon refuses
+# dead-worker recovery. Only rehearse application recovery on live hosts.
 
 # Routes restored on every replacement.
 [[routes]]

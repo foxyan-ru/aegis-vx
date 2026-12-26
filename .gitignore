@@ -7,3 +7,11 @@
 *.key
 .aegis-lab/
 incident-*.json
+/dist/
+*.cast
+*.core
+/cluster.toml
+/aegis.toml
+/deploy/cluster.toml
+/deploy/aegis.toml
+/writes.jsonl

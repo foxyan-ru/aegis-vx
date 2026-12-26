@@ -76,6 +76,12 @@ struct FakeState {
     route_error: bool,
     lost_reply: bool,
     pub stop_error: bool,
+    #[cfg(test)]
+    fail_capture: bool,
+    #[cfg(test)]
+    fail_wait: bool,
+    #[cfg(test)]
+    stops: usize,
 }
 
 /// In-memory cluster for unit tests.
@@ -87,6 +93,19 @@ pub struct FakeCluster {
 impl FakeCluster {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_capture(&self) {
+        self.state.lock().unwrap().fail_capture = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn fail_next_wait(&self) {
+        self.state.lock().unwrap().fail_wait = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn stops(&self) -> usize {
+        self.state.lock().unwrap().stops
     }
 
     pub fn with_dead_node(self, node: &str) -> Self {
@@ -146,6 +165,10 @@ impl Cluster for FakeCluster {
         Ok(!self.dead_nodes().await?.iter().any(|w| w == worker))
     }
     async fn stop(&self, machine: &str) -> Result<()> {
+        #[cfg(test)]
+        {
+            self.state.lock().unwrap().stops += 1;
+        }
         if self.state.lock().unwrap().stop_error {
             bail!("unconfirmed stop")
         }
@@ -162,6 +185,10 @@ impl Cluster for FakeCluster {
     }
     async fn capture(&self, _machine: &str) -> Result<PointId> {
         let mut state = self.state.lock().unwrap();
+        #[cfg(test)]
+        if std::mem::take(&mut state.fail_capture) {
+            bail!("injected capture failure");
+        }
         state.next_id += 1;
         let n = state.next_id;
         let id = format!("pnt-{n}");
@@ -177,6 +204,10 @@ impl Cluster for FakeCluster {
     }
 
     async fn wait_ready(&self, _point: &str) -> Result<()> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.state.lock().unwrap().fail_wait) {
+            bail!("injected readiness failure");
+        }
         Ok(())
     }
 

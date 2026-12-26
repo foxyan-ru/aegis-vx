@@ -310,6 +310,22 @@ printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
         assert!(p.probe("mch_new").await);
         assert!(!p.probe("mch_old").await);
         assert!(!p.public().await);
+        let healthy_route = TunnelProber {
+            ingress: HttpProber::new(listener_responding("200 OK").await).unwrap(),
+            ..p
+        };
+        // The old route responds but the candidate itself returns an error.
+        std::fs::write(
+            &path,
+            r#"#!/bin/sh
+[ "$*" = 'machine tunnel mch_new 8080' ] || exit 1
+read -r request
+printf 'HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n'
+"#,
+        )
+        .unwrap();
+        assert!(!healthy_route.ready("mch_new").await);
+        assert!(healthy_route.public().await);
         std::fs::remove_file(path).unwrap();
     }
 }

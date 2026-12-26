@@ -1,62 +1,61 @@
-# Isolated Virtax lab
+# Run the lab without a cloud account
 
-## Before connecting a cluster
+Choose the smallest environment that answers your question. Run commands from the repository root. Use a clean checkout of the revision you want to verify. These paths never require provider credentials.
 
-Run the default build with a stable Rust toolchain. Use Python 3.10 or newer for the loopback tests. The restart test launches the real controller with an isolated configuration and a simulated CLI. It needs no EC2 credentials and never calls the installed vx.
+| Environment | What you can demonstrate |
+| --- | --- |
+| Docker on a workstation or ordinary VPS | Recorder sampling and restart after a lost route reply |
+| Native Linux | The same checks plus Rust unit tests and an interactive counter |
+| [One Virtax host](VIRTAX.md#one-host) | Guest integration and same-host restoration with KVM |
+| [Two Virtax workers](VIRTAX.md#two-workers) | Cross-worker restore with shared storage and confirmed source isolation |
 
-```bash
-cargo build --release --locked --workspace
-python3 tests/recorder.py target/release
-python3 tests/restart.py target/release/guardiand
+## Docker
+
+Use Docker Engine or Docker Desktop in Linux-container mode with BuildKit. Allow several gigabytes for a Rust toolchain, dependencies and compilation. On a small VPS, avoid concurrent builds during the timed checks. No need to install Rust, Python or Virtax on the host. Use a fresh checkout with LF line endings for Linux scripts.
+
+```sh
+docker build -f deploy/Dockerfile.lab -t aegis-vx:lab .
+docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=32m --cap-drop=ALL --security-opt no-new-privileges aegis-vx:lab
 ```
 
-An intentional route error appears before the second controller starts. Success requires one disk copy, one creation, one route change and verification before removal. Inspect the counter audit log for 37. The test fixtures implement only the CLI calls needed here. Verify the actual Virtax release independently using [the manual gates](../PLAN.md#6-validation-gates).
+The container runs without root. The simulator writes a temporary executable named `vx` and an isolated journal in the disposable tmpfs. The script launches all processes on loopback and exits after both checks. Repeat the run command to start clean. Remove the image afterward with `docker image rm aegis-vx:lab` if no longer needed.
 
-## Build both Linux images
+**Success** requires both recorder and restart assertions and exit code zero. Look for sampled increments 16 and 32 in the test logic, then the restore audit at 37, exactly one copy, one candidate and one route change. The fixture generates a route error before a restart. Any traceback, timeout or nonzero exit needs investigation. No actual guest, kernel event, provider stop or storage copy occurs.
 
-On Linux x86-64, install the Rust musl target and a musl C compiler such as Ubuntu's musl-tools. Use a private registry accessible to the workers. The [bpftime build](../bpf/flight-recorder/README.md) may replace the default release build above before packaging the guest. The trigger needs no bpftime dependency.
+**Troubleshooting**
 
-```bash
-rustup target add x86_64-unknown-linux-musl
-cargo build --release --locked -p trigger --target x86_64-unknown-linux-musl
-docker build -t aegis-trigger:lab -f deploy/Dockerfile.trigger .
-docker build -t aegis-demo:lab -f deploy/Dockerfile.demo-vm .
-docker run --rm --network=none aegis-trigger:lab --version
-docker run --rm --network=none --entrypoint /usr/local/bin/aegis-agent aegis-demo:lab --version
+- Missing Cargo files during build usually mean the builder ignored [the lab-specific context filter](Dockerfile.lab.dockerignore). Use BuildKit with the exact Dockerfile path. The root ignore file serves the separate guest image build.
+- If an organization uses a TLS inspection proxy, use a trusted public CA bundle with `docker build --secret id=ca_bundle,src=/path/to/ca-certificates.crt -f deploy/Dockerfile.lab -t aegis-vx:lab .`. Keep TLS verification enabled.
+- Permission denied starting the simulated CLI usually means temporary files cannot execute. Check the tmpfs flags above. Avoid privileged mode, the Docker socket, host network and host mounts.
+- The [guest image](Dockerfile.demo-vm) changes kernel core settings inside a disposable VM. Never use it as the Docker lab entrypoint.
+
+## Native Linux
+
+Use a current stable Rust toolchain with Rustfmt and Clippy, a C linker, Python 3.10+ and an executable temporary directory. Leave TCP 8080 and 9100 and UDP 9101 free on loopback. Use a development host without active lab services. Keep Python assertions enabled.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --workspace --release
+python3 -I tests/recorder.py target/release
+python3 -I tests/restart.py target/release/guardiand
 ```
 
-The guest entrypoint sets kernel parameters. The version check bypasses that entrypoint. Run the entrypoint only inside the dedicated VM. Keep the registry images private and pin their digests in the lab.
+Run [the additional bpftime checks](../bpf/flight-recorder/README.md) separately. Rebuild the default agent before repeating the Rust-policy test.
 
-## Link the trigger to the controller
+For a manual check, run `AEGIS_DEMO_BIND=127.0.0.1:8080 ./target/release/demo-app` with crash injection disabled. In a second shell run the following.
 
-Prepare an opaque, nonempty shared token in a Virtax secret store. Give the matching token to guardiand through its private environment. Use different credentials for any optional operator endpoint. Keep the network restricted to the lab. These HTTP listeners provide no TLS.
-
-This is a template for the private cluster file following the [Virtax host service contract](https://docs.virtax.dev/setup/services.md). Replace the image digest, store ID, private control address and guest-visible service IP as appropriate. Ensure changes match the guest's AEGIS_TRIGGER_URL. Adding a service changes every worker, so review the installer dry run and preserve existing state.
-
-```toml
-[[cluster.host_services]]
-name = "aegis-trigger"
-at = "10.64.255.200"
-image = "registry.example.org/lab/aegis-trigger@sha256:REPLACE"
-variables = { AEGIS_GUARD_URL = "http://10.0.1.10:9090", AEGIS_TRIGGER_TOKEN = { store = "sto_REPLACE", name = "aegis-token" } }
+```sh
+curl -fsS http://127.0.0.1:8080/state
+curl -fsS -X POST http://127.0.0.1:8080/increment
+curl -fsS http://127.0.0.1:8080/state
 ```
 
-The worker passes the socket, configuration path and listen address. The trigger consumes the environment variables above. Confirm the resulting identity through the guest's /whois endpoint on the trigger before testing crashes. Configure the controller using [the README](../README.md#test-on-virtax), replacing its loopback bind with the private ctl address for this stage.
+A fresh counter returns 0, 1 and 1. Stop the foreground process with Ctrl+C. This verifies HTTP behavior only.
 
-## Validate recovered memory
+## Ordinary VPS
 
-For the automated test only, label a single fresh demo machine with `ha=true`, `ha.keep=3`, `ha.interval=10` and `ha.counter=true` before initial discovery. Prepare the port and private config before launching guardiand. Use a fresh private state directory only for a new workload. The existing journal owns its saved label configuration.
+Use an existing trusted SSH connection to a Linux VPS. In a private working directory clone the repository at the revision under test, then use the Docker or native commands above. No inbound application ports need to be opened. If the provider disallows containers, choose native Linux. For a manual counter test, run the curl commands in a second SSH session on the VPS.
 
-The optional counter check makes two direct /state reads spanning checkpoint capture and readiness. For a monotonic in-memory counter the recovered value must lie between them. A reset below the lower bound rejects a candidate even when /health returns 200. A restored value inside the interval is evidence consistent with the capture, not proof of exact state. Use a nonzero counter and pause the writer during capture for an exact comparison. Cold boot is disabled in this mode. Other apps should omit the label.
-
-```bash
-: "${APP_URL:?set the private lab counter URL}"
-python3 chaos/write_counter.py "$APP_URL" --count 37 --interval 0.1 > writes.jsonl
-curl -fsS "$APP_URL/state"
-```
-
-The writer reports uncertain requests separately and never retries them. Protect the logs. To test the deliberate abort, opt in with AEGIS_DEMO_CRASH=true only on an isolated lab VM. For hang tests use the demo entrypoint with a recorded child PID. For a worker test, first verify worker names, distinct EC2 IDs and the no-rejoin procedure. A manual fence request demonstrates an operator action, not independent fault detection.
-
-## What to collect
-
-Keep a private copy of the exact release, test timings, control log, state.json, relevant incident report, point IDs, route before and after, and the counter observations. Check the active worker, ensure the old application cannot write and confirm cleanup before a controlled rejoin. Never publish credentials, core files or raw machine snapshots.
+A VPS with no usable KVM can still run both simulations. For real guests check [Virtax host requirements](VIRTAX.md#host-checks) first. Do not assume that a provider exposes nested virtualization, matching kernel headers or permission to load the host module.
