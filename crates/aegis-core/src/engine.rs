@@ -1895,6 +1895,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn barrier_legacy_fenced_rejoin_survives_upgrade() {
+        let h = harness();
+        let dir = tempdir("legacy-rejoin");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+        guard.tick().await.unwrap();
+        drop(guard);
+        let file = dir.join("state.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("pending_rejoins");
+        std::fs::write(file, serde_json::to_vec(&json).unwrap()).unwrap();
+        h.cluster.rejoin("worker-0");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 1);
+        assert!(h.cluster.deletions().is_empty());
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn barrier_rejoin_stops_retained_source_without_deletion() {
         let h = harness();
         let dir = tempdir("rejoin");
