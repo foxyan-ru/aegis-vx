@@ -1605,4 +1605,119 @@ mod tests {
         assert!(h.cluster.routes().is_empty());
         assert!(h.cluster.running().is_empty());
     }
+    #[tokio::test]
+    async fn barrier_regression_survives_rebound_and_restart() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        struct Values(AtomicU64);
+        #[async_trait]
+        impl Prober for Values {
+            async fn probe(&self, _: &str) -> bool { true }
+            async fn public(&self) -> bool { true }
+            async fn counter(&self, machine: &str) -> Result<u64> {
+                Ok(if machine == "mch_old" { self.0.load(Ordering::Relaxed) } else { 37 })
+            }
+        }
+        let h = harness();
+        let dir = tempdir("rebound");
+        let mut protected = spec();
+        protected.labels.insert("ha.counter".into(), "true".into());
+        let values = Arc::new(Values(AtomicU64::new(37)));
+        let open = || MachineGuard::new(protected.clone(), h.cluster.clone(),
+            h.fencer.clone(), values.clone()).durable(&dir).unwrap();
+        let guard = open();
+        guard.tick().await.unwrap();
+        h.cluster.stop_failure(true);
+        values.0.store(0, Ordering::Relaxed);
+        assert!(guard.tick().await.is_err());
+        drop(guard);
+        values.0.store(42, Ordering::Relaxed);
+        let guard = open();
+        for _ in 0..4 {
+            let _ = guard.tick().await;
+        }
+        assert!(h.cluster.removed_points().is_empty(), "lost 37 after rebound");
+        assert!(h.cluster.starts().is_empty());
+        assert!(h.cluster.stops() >= 1);
+        h.cluster.stop_failure(false);
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {panic!("missing recovery")};
+        assert_eq!(replaced(outcome).point, "pnt-1");
+        assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_no_machine_retries_are_bounded_across_restarts() {
+        let h = harness();
+        let dir = tempdir("retry");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.reject_starts(10);
+        assert!(guard.failover(Signal::Crash).await.is_err());
+        drop(guard);
+        for _ in 0..7 {
+            assert!(reopen(&h, &dir).unwrap().tick().await.is_err());
+        }
+        assert_eq!(h.cluster.starts().len(), 3);
+        assert!(h.cluster.running().is_empty());
+        assert!(h.cluster.removed_points().is_empty());
+        assert!(h.cluster.routes().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_expired_evidence_retains_and_recovers_on_live_worker() {
+        let h = harness();
+        let dir = tempdir("expired");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        drop(guard);
+        // Simulate downtime beyond the deadline without sleeping in the test.
+        let file = dir.join("state.json");
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json["evidence_deadline_ms"] = 1.into();
+        std::fs::write(file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {panic!("missing recovery")};
+        assert_eq!(replaced(outcome).point, "pnt-1");
+        assert!(h.cluster.stops() > 0);
+        assert!(h.cluster.deletions().is_empty());
+        let state = guard.state.lock().await;
+        assert_eq!(state.retained_sources.get("mch_old"), Some(&Some("pnt-2".into())));
+        assert!(state.last_forensic.is_none());
+        drop(state);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_rejoin_stops_retained_source_without_deletion() {
+        let h = harness();
+        let dir = tempdir("rejoin");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+        guard.tick().await.unwrap();
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 0);
+        h.cluster.rejoin("worker-0");
+        h.cluster.stop_failure(true);
+        assert!(guard.tick().await.is_err(), "must surface an unconfirmed rejoin stop");
+        h.cluster.stop_failure(false);
+        guard.tick().await.unwrap();
+        assert!(h.cluster.stops() >= 2);
+        assert!(h.cluster.deletions().is_empty());
+        assert_eq!(h.cluster.starts().len(), 1);
+        assert_eq!(guard.state.lock().await.retained_sources["mch_old"].as_deref(),Some("pnt-2"));
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }

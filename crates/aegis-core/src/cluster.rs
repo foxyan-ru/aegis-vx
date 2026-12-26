@@ -82,6 +82,10 @@ struct FakeState {
     fail_wait: bool,
     #[cfg(test)]
     stops: usize,
+    #[cfg(test)]
+    reject_starts: usize,
+    #[cfg(test)]
+    deletions: Vec<String>,
 }
 
 /// In-memory cluster for unit tests.
@@ -108,6 +112,18 @@ impl FakeCluster {
         self.state.lock().unwrap().stops
     }
 
+    #[cfg(test)]
+    pub(crate) fn reject_starts(&self, n: usize) {
+        self.state.lock().unwrap().reject_starts = n;
+    }
+    #[cfg(test)]
+    pub(crate) fn deletions(&self) -> Vec<String> {
+        self.state.lock().unwrap().deletions.clone()
+    }
+    #[cfg(test)]
+    pub(crate) fn rejoin(&self, worker: &str) {
+        self.state.lock().unwrap().dead.retain(|w| w != worker);
+    }
     pub fn with_dead_node(self, node: &str) -> Self {
         self.state.lock().unwrap().dead.push(node.to_string());
         self
@@ -172,7 +188,8 @@ impl Cluster for FakeCluster {
         if self.state.lock().unwrap().stop_error {
             bail!("unconfirmed stop")
         }
-        self.stop_and_remove(machine).await
+        self.state.lock().unwrap().running.retain(|m| m != machine);
+        Ok(())
     }
     async fn route_target(&self, port: &str) -> Result<String> {
         Ok(self
@@ -233,6 +250,11 @@ impl Cluster for FakeCluster {
         let n = state.next_id;
         let id = format!("{}-m{n}", request.worker);
         state.starts.push(request.clone());
+        #[cfg(test)]
+        if state.reject_starts > 0 {
+            state.reject_starts -= 1;
+            bail!("injected rejected start");
+        }
         state.running.push(id.clone());
         state.machines.push(MachineInfo {
             id: id.clone(),
@@ -260,6 +282,8 @@ impl Cluster for FakeCluster {
     }
 
     async fn stop_and_remove(&self, machine: &str) -> Result<()> {
+        #[cfg(test)]
+        self.state.lock().unwrap().deletions.push(machine.into());
         self.state.lock().unwrap().running.retain(|m| m != machine);
         Ok(())
     }

@@ -27,9 +27,11 @@ def simulate(root, args):
         phase = "stopped" if old and stopped else "running"
         return dict(id=name, name="counter" if old else "counter-r1",
                     phase=phase, wanted=phase, on="a" if old else "b",
-                    labels={"ha": "true", "ha.interval": "1", "ha.counter": "true"})
+                    labels={"ha": "true", "ha.interval": "120" if (root / "slow").exists() else "1", "ha.counter": "true"})
 
     if op == "machine list":
+        if "--label" in args and args[args.index("--label")+1].startswith("aegis.operation="):
+            return {"machines": []}
         return {"machines": [machine("mch_old"), machine("mch_new")] if
                 (root / "created").exists() else [machine("mch_old")]}
     if op == "machine get":
@@ -65,7 +67,24 @@ def simulate(root, args):
         return dict(id=args[2], ready=True, disks=[dict(name="boot", disk="dsk_source")])
     if op == "disk copy":
         assert stopped
+        if (root / "retry").exists():
+            count = (root / "calls").read_text().count("disk copy")
+            name = f"dsk_copy_{count}"
+            labels = dict(args[i+1].split("=", 1) for i, arg in enumerate(args) if arg == "--label")
+            disk = dict(id=name, labels=labels, frozen=False, name=args[args.index("--name")+1])
+            (root / name).write_text(json.dumps(disk))
+            if count == 1:
+                sys.exit(1)  # Copy committed but response lost.
+            return {"id": name}
         return {"id": "dsk_copy"}
+    if op == "disk list":
+        key, val = args[args.index("--label")+1].split("=", 1)
+        disks = [json.loads(f.read_text()) for f in root.glob("dsk_copy_*")]
+        return {"disks": [d for d in disks if d["labels"].get(key) == val]}
+    if op == "disk remove":
+        assert args[2] in ("dsk_copy_1", "dsk_copy_2") and not (root / "created").exists()
+        (root / args[2]).unlink()
+        return {}
     if op == "disk wait":
         return {}
     if op == "machine stop":
@@ -77,6 +96,11 @@ def simulate(root, args):
     if op == "machine create":
         assert stopped and args[args.index("--on") + 1] == "b"
         assert args[args.index("--point") + 1] == "pnt_1"
+        if (root / "retry").exists():
+            assert not (root / "dsk_copy_1").exists()
+            if args[2] == "dsk_copy_2":
+                sys.exit(1)  # Rejected before creation.
+            assert args[2] == "dsk_copy_3" and not (root / "dsk_copy_2").exists()
         (root / "created").touch(exist_ok=False)
         return {"id": "mch_new"}
     if op == "port route":
@@ -101,7 +125,11 @@ def wait_for(child, condition):
     raise TimeoutError("expected transition did not occur")
 
 
-def run(root, binary, degraded=False):
+def run(root, binary, degraded=False, prompt=False, retry=False):
+    if prompt:
+        (root / "slow").touch()
+    if retry:
+        (root / "retry").touch()
     (root / 'source').write_text('37')
     route = root / "target"
     route.write_text("mch_old")
@@ -195,6 +223,12 @@ guest_port = 8080
         wait_for(second, lambda: (root / "removed").exists())
         assert json.loads(state.read_text())["current_machine"] == "mch_new"
         calls = (root / "calls").read_text()
+        if retry:
+            assert calls.count("disk copy") == 3 and calls.count("disk remove") == 2, calls
+            assert calls.count("machine create") == 2 and calls.count("port route") == 1, calls
+            assert (root / "dsk_copy_3").exists()
+            print("PASS — lost copy and rejected create cleaned before bounded retry")
+            return
         for op in ("machine create", "disk copy", "port route", "machine remove"):
             assert calls.count(op) == 1, calls
         print("PASS — one copy, one candidate, one route change, verified before retirement")
@@ -211,7 +245,7 @@ if __name__ == "__main__":
         if result is not None:
             print(json.dumps(result))
     else:
-        for degraded in (False, True):
+        for case in ({"prompt": True}, {"degraded": True}, {"retry": True}):
             with tempfile.TemporaryDirectory() as folder:
                 run(Path(folder), sys.argv[1] if len(sys.argv) > 1 else "target/debug/guardiand",
-                    degraded=degraded)
+                    **case)
