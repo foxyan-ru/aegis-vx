@@ -53,7 +53,23 @@ pub trait Cluster: Send + Sync {
     async fn wait_ready(&self, point: &str) -> Result<()>;
     async fn point_disks(&self, point: &str) -> Result<Vec<PointDisk>>;
     async fn copy_disk(&self, disk: &str, name: &str) -> Result<DiskId>;
-    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId>;
+    /// Copies are made under the operation label before a machine can be submitted.
+    async fn prepare_start(&self, request: &StartRequest) -> Result<Vec<PointDisk>>;
+    async fn start_prepared(
+        &self,
+        request: &StartRequest,
+        disks: &[PointDisk],
+    ) -> Result<MachineId>;
+    /// Success must rule out a delayed create with the previous boot disk.
+    async fn discard_start(
+        &self,
+        request: &StartRequest,
+        disks: Option<&[PointDisk]>,
+    ) -> Result<()>;
+    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
+        let copies = self.prepare_start(request).await?;
+        self.start_prepared(request, &copies).await
+    }
     async fn route_port(&self, port: &str, target: &str) -> Result<()>;
     async fn stop_and_remove(&self, machine: &str) -> Result<()>;
     async fn remove_point(&self, point: &str) -> Result<()>;
@@ -244,7 +260,13 @@ impl Cluster for FakeCluster {
         Ok(format!("dsk-copy-{n}"))
     }
 
-    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
+    async fn prepare_start(&self, _: &StartRequest) -> Result<Vec<PointDisk>> {
+        Ok(vec![])
+    }
+    async fn discard_start(&self, _: &StartRequest, _: Option<&[PointDisk]>) -> Result<()> {
+        Ok(())
+    }
+    async fn start_prepared(&self, request: &StartRequest, _: &[PointDisk]) -> Result<MachineId> {
         let mut state = self.state.lock().unwrap();
         state.next_id += 1;
         let n = state.next_id;

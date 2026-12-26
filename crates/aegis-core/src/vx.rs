@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use tokio::process::Command;
@@ -43,6 +43,10 @@ impl VxCluster {
     }
 
     async fn run<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<String> {
+        self.invoke(args, false).await
+    }
+
+    async fn invoke<S: AsRef<OsStr>>(&self, args: &[S], allow_missing: bool) -> Result<String> {
         let mut cmd = Command::new(&self.bin);
         if let Some(api) = &self.api {
             cmd.env("VIRTAX_API", api);
@@ -55,6 +59,10 @@ impl VxCluster {
             .await
             .context("vx deadline exceeded, outcome unknown")?
             .with_context(|| format!("spawning `{}`", self.bin))?;
+        // vx maps Missing to exit 3. Only an idempotent disk removal may accept it.
+        if allow_missing && output.status.code() == Some(3) {
+            return Ok(String::new());
+        }
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -286,28 +294,102 @@ impl Cluster for VxCluster {
         Ok(copy)
     }
 
-    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
-        let disks = self.point_disks(&request.point).await?;
-        if !disks.iter().any(|disk| disk.name == "boot") {
-            bail!("point {} has no boot disk", request.point);
+    async fn prepare_start(&self, request: &StartRequest) -> Result<Vec<PointDisk>> {
+        let mut disks = self.point_disks(&request.point).await?;
+        anyhow::ensure!(
+            disks.iter().filter(|d| d.name == "boot").count() == 1,
+            "point needs exactly one boot disk"
+        );
+        let operation = request
+            .labels
+            .get("aegis.operation")
+            .context("missing operation")?;
+        for disk in &mut disks {
+            let name = format!("{}-{}-copy", request.name, disk.name);
+            let label = format!("aegis.operation={operation}");
+            let out = self
+                .run(&[
+                    "disk", "copy", &disk.disk, "--name", &name, "--label", &label, "--json",
+                ])
+                .await?;
+            disk.disk = parse_id(&out)?;
+            self.run(&["disk", "wait", &disk.disk]).await?;
         }
+        Ok(disks)
+    }
 
-        let mut boot_copy: Option<DiskId> = None;
-        let mut blocks: Vec<(String, String)> = Vec::new();
-        for disk in &disks {
-            let copy_name = format!("{}-{}-copy", request.name, disk.name);
-            let copy = self.copy_disk(&disk.disk, &copy_name).await?;
-            if disk.name == "boot" {
-                boot_copy = Some(copy);
-            } else {
-                blocks.push((disk.name.clone(), copy));
+    async fn start_prepared(
+        &self,
+        request: &StartRequest,
+        disks: &[PointDisk],
+    ) -> Result<MachineId> {
+        let boot = disks
+            .iter()
+            .find(|d| d.name == "boot")
+            .context("missing boot copy")?;
+        let blocks: Vec<_> = disks
+            .iter()
+            .filter(|d| d.name != "boot")
+            .map(|d| (d.name.clone(), d.disk.clone()))
+            .collect();
+        let args = create_machine_args(request, &boot.disk, &blocks);
+        parse_id(&self.run(&args).await?)
+    }
+
+    async fn discard_start(
+        &self,
+        request: &StartRequest,
+        disks: Option<&[PointDisk]>,
+    ) -> Result<()> {
+        // For a submitted create the journal has every exact ID. Removing the boot
+        // disk first serializes against a late create in Virtax's state machine.
+        // An attached disk returns Conflict, so a stale empty listing cannot retry.
+        if let Some(disks) = disks {
+            let boot = disks
+                .iter()
+                .find(|d| d.name == "boot")
+                .context("missing boot copy")?;
+            for disk in std::iter::once(boot).chain(disks.iter().filter(|d| d.name != "boot")) {
+                self.invoke(&["disk", "remove", &disk.disk], true).await?;
             }
+            return Ok(());
         }
-        let boot_disk = boot_copy.ok_or_else(|| anyhow!("no boot disk copy was made"))?;
 
-        let args = create_machine_args(request, &boot_disk, &blocks);
-        let out = self.run(&args).await?;
-        parse_id(&out)
+        // Interrupted during copying. No create was submitted, but the last copy
+        // may have been committed without returning an ID.
+        #[derive(Deserialize)]
+        struct Copy {
+            id: String,
+            name: String,
+            labels: BTreeMap<String, String>,
+            #[serde(default)]
+            frozen: bool,
+        }
+        #[derive(Deserialize)]
+        struct Inventory {
+            disks: Vec<Copy>,
+        }
+        let op = request
+            .labels
+            .get("aegis.operation")
+            .context("missing operation")?;
+        let filter = format!("aegis.operation={op}");
+        let out = self
+            .run(&["disk", "list", "--label", &filter, "--json"])
+            .await?;
+        let inventory: Inventory = serde_json::from_str(&out)?;
+        for disk in inventory.disks {
+            anyhow::ensure!(
+                !disk.frozen
+                    && disk.labels.get("aegis.operation") == Some(op)
+                    && disk.name.starts_with(&format!("{}-", request.name))
+                    && disk.name.ends_with("-copy")
+                    && !disk.id.is_empty(),
+                "unverified copy ownership"
+            );
+            self.invoke(&["disk", "remove", &disk.id], true).await?;
+        }
+        Ok(())
     }
 
     async fn route_port(&self, port: &str, target: &str) -> Result<()> {

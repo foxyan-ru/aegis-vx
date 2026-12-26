@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use crate::cluster::{Cluster, MachineId, PointId, StartRequest};
+use crate::cluster::{Cluster, MachineId, PointDisk, PointId, StartRequest};
 use crate::failover::PointHistory;
 use crate::fence::Fencer;
 
@@ -14,6 +14,7 @@ use crate::fence::Fencer;
 pub const MAX_POINT_ATTEMPTS: usize = 3;
 /// Consecutive failed probes before a machine is treated as hung.
 pub const HANG_PROBE_THRESHOLD: u32 = 3;
+const MAX_START_ATTEMPTS: u8 = 3;
 const FORENSIC_WAIT: Duration = Duration::from_secs(120);
 
 fn now_ms() -> u64 {
@@ -132,6 +133,7 @@ enum Phase {
     },
     Isolate(Signal),
     Restore(Signal),
+    Copying(StartRequest, Signal),
     Starting(StartRequest, Signal),
     Check(StartRequest, Signal, String),
     Route(StartRequest, Signal, String),
@@ -165,6 +167,10 @@ struct GuardState {
     /// Retained writers that could start when a fenced host returns.
     #[serde(default)]
     pending_rejoins: BTreeMap<MachineId, String>,
+    #[serde(default)]
+    submitted_disks: Option<Vec<PointDisk>>,
+    #[serde(default)]
+    start_failures: u8,
     transitions: std::collections::VecDeque<(u64, String)>,
 }
 
@@ -216,6 +222,8 @@ impl MachineGuard {
             state_floor: None,
             evidence_deadline_ms: None,
             pending_rejoins: BTreeMap::new(),
+            submitted_disks: None,
+            start_failures: 0,
             transitions: Default::default(),
         };
         Self {
@@ -645,6 +653,10 @@ impl MachineGuard {
                     self.save(s, "source isolated")?;
                 }
                 Phase::Restore(signal) => {
+                    anyhow::ensure!(
+                        s.start_failures < MAX_START_ATTEMPTS,
+                        "start retry budget exhausted, inspect worker and storage"
+                    );
                     if signal == Signal::DeadWorker {
                         if !self.cluster.dead_nodes().await?.contains(&source) {
                             anyhow::ensure!(
@@ -690,7 +702,7 @@ impl MachineGuard {
                         memory || !state_required,
                         "refusing cold boot with required application state"
                     );
-                    i.used_disk = !memory;
+
                     let point = if memory {
                         candidate.unwrap_or(latest)
                     } else {
@@ -714,18 +726,42 @@ impl MachineGuard {
                         labels,
                     };
                     s.next_replacement += 1;
+                    s.phase = Phase::Copying(req.clone(), signal);
+                    self.save(s, "disk copies requested")?;
+                    let disks = self.cluster.prepare_start(&req).await?;
+                    s.submitted_disks = Some(disks.clone());
                     s.phase = Phase::Starting(req.clone(), signal);
                     self.save(s, "start requested")?;
-                    let id = self.cluster.start_from_point(&req).await?;
+                    let id = self.cluster.start_prepared(&req, &disks).await?;
+                    s.submitted_disks = None;
+                    s.start_failures = 0;
                     s.phase = Phase::Check(req, signal, id);
                     self.save(s, "candidate created")?;
                 }
-                Phase::Starting(req, signal) => {
-                    let label = &req.labels["aegis.operation"];
+                Phase::Copying(req, signal) | Phase::Starting(req, signal) => {
+                    let label = req
+                        .labels
+                        .get("aegis.operation")
+                        .context("missing operation")?;
                     let machines = self
                         .cluster
                         .list_machines(Some(("aegis.operation", label)))
                         .await?;
+                    if machines.is_empty() {
+                        self.confirm_route(s, &old).await?;
+                        anyhow::ensure!(
+                            matches!(s.phase, Phase::Copying(..)) || s.submitted_disks.is_some(),
+                            "legacy start lacks disk IDs, verify manually"
+                        );
+                        self.cluster
+                            .discard_start(&req, s.submitted_disks.as_deref())
+                            .await?;
+                        s.submitted_disks = None;
+                        s.start_failures += 1;
+                        s.phase = Phase::Restore(signal);
+                        self.save(s, "abandoned start cleaned")?;
+                        continue;
+                    }
                     let [m] = machines.as_slice() else {
                         bail!("ambiguous create {label}, inspect before retry")
                     };
@@ -736,12 +772,15 @@ impl MachineGuard {
                             && m.phase == "running",
                         "unconfirmed candidate"
                     );
+                    s.submitted_disks = None;
+                    s.start_failures = 0;
                     s.phase = Phase::Check(req, signal, m.id.clone());
                     self.save(s, "candidate reconciled")?;
                 }
                 Phase::Check(req, signal, id) => {
                     self.confirm_route(s, &old).await?;
                     self.cluster.confirm_placement(&id, &req.worker).await?;
+                    s.incident.as_mut().context("missing incident")?.used_disk = !req.memory;
                     let ready = self.prober.ready(&id).await;
                     let valid = if let (true, Some(key)) = (ready, s.state_key()?) {
                         let (min, max) = *s
