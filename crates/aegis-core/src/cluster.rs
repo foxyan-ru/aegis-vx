@@ -53,7 +53,23 @@ pub trait Cluster: Send + Sync {
     async fn wait_ready(&self, point: &str) -> Result<()>;
     async fn point_disks(&self, point: &str) -> Result<Vec<PointDisk>>;
     async fn copy_disk(&self, disk: &str, name: &str) -> Result<DiskId>;
-    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId>;
+    /// Copies are made under the operation label before a machine can be submitted.
+    async fn prepare_start(&self, request: &StartRequest) -> Result<Vec<PointDisk>>;
+    async fn start_prepared(
+        &self,
+        request: &StartRequest,
+        disks: &[PointDisk],
+    ) -> Result<MachineId>;
+    /// Success must rule out a delayed create with the previous boot disk.
+    async fn discard_start(
+        &self,
+        request: &StartRequest,
+        disks: Option<&[PointDisk]>,
+    ) -> Result<()>;
+    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
+        let copies = self.prepare_start(request).await?;
+        self.start_prepared(request, &copies).await
+    }
     async fn route_port(&self, port: &str, target: &str) -> Result<()>;
     async fn stop_and_remove(&self, machine: &str) -> Result<()>;
     async fn remove_point(&self, point: &str) -> Result<()>;
@@ -82,6 +98,10 @@ struct FakeState {
     fail_wait: bool,
     #[cfg(test)]
     stops: usize,
+    #[cfg(test)]
+    reject_starts: usize,
+    #[cfg(test)]
+    deletions: Vec<String>,
 }
 
 /// In-memory cluster for unit tests.
@@ -108,6 +128,18 @@ impl FakeCluster {
         self.state.lock().unwrap().stops
     }
 
+    #[cfg(test)]
+    pub(crate) fn reject_starts(&self, n: usize) {
+        self.state.lock().unwrap().reject_starts = n;
+    }
+    #[cfg(test)]
+    pub(crate) fn deletions(&self) -> Vec<String> {
+        self.state.lock().unwrap().deletions.clone()
+    }
+    #[cfg(test)]
+    pub(crate) fn rejoin(&self, worker: &str) {
+        self.state.lock().unwrap().dead.retain(|w| w != worker);
+    }
     pub fn with_dead_node(self, node: &str) -> Self {
         self.state.lock().unwrap().dead.push(node.to_string());
         self
@@ -172,7 +204,8 @@ impl Cluster for FakeCluster {
         if self.state.lock().unwrap().stop_error {
             bail!("unconfirmed stop")
         }
-        self.stop_and_remove(machine).await
+        self.state.lock().unwrap().running.retain(|m| m != machine);
+        Ok(())
     }
     async fn route_target(&self, port: &str) -> Result<String> {
         Ok(self
@@ -227,12 +260,23 @@ impl Cluster for FakeCluster {
         Ok(format!("dsk-copy-{n}"))
     }
 
-    async fn start_from_point(&self, request: &StartRequest) -> Result<MachineId> {
+    async fn prepare_start(&self, _: &StartRequest) -> Result<Vec<PointDisk>> {
+        Ok(vec![])
+    }
+    async fn discard_start(&self, _: &StartRequest, _: Option<&[PointDisk]>) -> Result<()> {
+        Ok(())
+    }
+    async fn start_prepared(&self, request: &StartRequest, _: &[PointDisk]) -> Result<MachineId> {
         let mut state = self.state.lock().unwrap();
         state.next_id += 1;
         let n = state.next_id;
         let id = format!("{}-m{n}", request.worker);
         state.starts.push(request.clone());
+        #[cfg(test)]
+        if state.reject_starts > 0 {
+            state.reject_starts -= 1;
+            bail!("injected rejected start");
+        }
         state.running.push(id.clone());
         state.machines.push(MachineInfo {
             id: id.clone(),
@@ -260,6 +304,8 @@ impl Cluster for FakeCluster {
     }
 
     async fn stop_and_remove(&self, machine: &str) -> Result<()> {
+        #[cfg(test)]
+        self.state.lock().unwrap().deletions.push(machine.into());
         self.state.lock().unwrap().running.retain(|m| m != machine);
         Ok(())
     }

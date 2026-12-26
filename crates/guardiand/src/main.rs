@@ -215,7 +215,7 @@ async fn control_loop(
             Ok(outcome) => tracing::info!(?outcome, "control tick"),
             Err(err) => tracing::error!(error=%err,"control tick failed"),
         }
-        tokio::time::sleep(interval).await;
+        guard.wait_for_work(interval).await;
     }
 }
 

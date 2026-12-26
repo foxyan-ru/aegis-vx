@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use crate::cluster::{Cluster, MachineId, PointId, StartRequest};
+use crate::cluster::{Cluster, MachineId, PointDisk, PointId, StartRequest};
 use crate::failover::PointHistory;
 use crate::fence::Fencer;
 
@@ -13,6 +14,16 @@ use crate::fence::Fencer;
 pub const MAX_POINT_ATTEMPTS: usize = 3;
 /// Consecutive failed probes before a machine is treated as hung.
 pub const HANG_PROBE_THRESHOLD: u32 = 3;
+const MAX_START_ATTEMPTS: u8 = 3;
+// Leave headroom for a 90s capture command inside the trigger's 180s timeout.
+const FORENSIC_WAIT: Duration = Duration::from_secs(60);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 
 /// Checks whether the app inside a machine answers.
 #[async_trait]
@@ -62,6 +73,7 @@ pub enum Signal {
     Crash,
     Hang,
     DeadWorker,
+    StateRegression,
 }
 
 /// What `tick` did on this interval.
@@ -122,6 +134,7 @@ enum Phase {
     },
     Isolate(Signal),
     Restore(Signal),
+    Copying(StartRequest, Signal),
     Starting(StartRequest, Signal),
     Check(StartRequest, Signal, String),
     Route(StartRequest, Signal, String),
@@ -150,6 +163,18 @@ struct GuardState {
     // Lower bound for the current generation. A verified restore can move it back.
     #[serde(default)]
     state_floor: Option<u64>,
+    #[serde(default)]
+    evidence_deadline_ms: Option<u64>,
+    /// Retained writers that could start when a fenced host returns.
+    #[serde(default)]
+    pending_rejoins: Option<BTreeMap<MachineId, String>>,
+    #[serde(default)]
+    submitted_disks: Option<Vec<PointDisk>>,
+    #[serde(default)]
+    start_failures: u8,
+    /// Copy requests whose final reply may have been lost before disk inventory caught up.
+    #[serde(default)]
+    copy_review: Vec<StartRequest>,
     transitions: std::collections::VecDeque<(u64, String)>,
 }
 
@@ -174,6 +199,7 @@ pub struct MachineGuard {
     journal: Option<Journal>,
     state: Mutex<GuardState>,
     poisoned: std::sync::atomic::AtomicBool,
+    wake: tokio::sync::Notify,
 }
 impl MachineGuard {
     pub fn new(
@@ -198,6 +224,11 @@ impl MachineGuard {
             retained_sources: BTreeMap::new(),
             last_promotion: None,
             state_floor: None,
+            evidence_deadline_ms: None,
+            pending_rejoins: Some(BTreeMap::new()),
+            submitted_disks: None,
+            start_failures: 0,
+            copy_review: Vec::new(),
             transitions: Default::default(),
         };
         Self {
@@ -207,6 +238,7 @@ impl MachineGuard {
             journal: None,
             state: Mutex::new(state),
             poisoned: false.into(),
+            wake: tokio::sync::Notify::new(),
         }
     }
 
@@ -236,6 +268,21 @@ impl MachineGuard {
                 saved.version = 2;
                 journal.write("state.json", &saved)?;
             }
+            // Early v2 journals stored the last verified fence but had no rejoin queue.
+            if saved.pending_rejoins.is_none() {
+                let mut pending = BTreeMap::new();
+                if let Some(report) = &saved.last_promotion {
+                    if let Some(worker) = &report.fenced_worker {
+                        if saved.retained_sources.contains_key(&report.old_machine)
+                            && report.old_machine != saved.current_machine
+                        {
+                            pending.insert(report.old_machine.clone(), worker.clone());
+                        }
+                    }
+                }
+                saved.pending_rejoins = Some(pending);
+                journal.write("state.json", &saved)?;
+            }
             *state = saved;
         } else {
             journal.write("state.json", state)?;
@@ -254,10 +301,7 @@ impl MachineGuard {
 
     fn save(&self, s: &mut GuardState, event: &str) -> Result<()> {
         self.check()?;
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let time = now_ms();
         s.transitions.push_back((time, event.into()));
         if s.transitions.len() > 128 {
             s.transitions.pop_front();
@@ -281,9 +325,38 @@ impl MachineGuard {
         self.state.lock().await.incident = None
     }
 
+    /// A notification arriving between tick and sleep is retained by Notify.
+    pub async fn wait_for_work(&self, interval: Duration) {
+        let delay = {
+            let s = self.state.lock().await;
+            match s.phase {
+                Phase::Monitor => interval,
+                _ => interval.min(Duration::from_secs(1)),
+            }
+        };
+        let _ = tokio::time::timeout(delay, self.wake.notified()).await;
+    }
+
+    async fn check_rejoins(&self, s: &mut GuardState) -> Result<()> {
+        for (id, worker) in s.pending_rejoins.get_or_insert_default().clone() {
+            if !self.cluster.alive(&worker).await? {
+                continue;
+            }
+            self.cluster.confirm_placement(&id, &worker).await?;
+            self.cluster
+                .stop(&id)
+                .await
+                .context("retained source stop unconfirmed")?;
+            s.pending_rejoins.get_or_insert_default().remove(&id);
+            self.save(s, "retained source stopped on rejoin")?;
+        }
+        Ok(())
+    }
+
     pub async fn tick(&self) -> Result<TickOutcome> {
         let mut s = self.state.lock().await;
         self.check()?;
+        self.check_rejoins(&mut s).await?;
         if !matches!(s.phase, Phase::Monitor) {
             return self.resume(&mut s).await.map(TickOutcome::Failover);
         }
@@ -316,10 +389,9 @@ impl MachineGuard {
         s.consecutive_failures = 0;
         let before = if let Some(key) = s.state_key()? {
             let value = self.prober.state_value(&current, key).await?;
-            anyhow::ensure!(
-                s.state_floor.is_none_or(|floor| value >= floor),
-                "application state regressed, preserving previous checkpoints"
-            );
+            if s.state_floor.is_some_and(|floor| value < floor) {
+                return self.regression(&mut s).await;
+            }
             Some(value)
         } else {
             None
@@ -345,7 +417,11 @@ impl MachineGuard {
         let mut healthy = self.prober.probe(&current).await;
         if let (Some(min), Some(key)) = (before, s.state_key()?) {
             match self.prober.state_value(&current, key).await {
-                Ok(max) if min <= max && healthy => {
+                Ok(max) if max < min => {
+                    s.history.record(point, false);
+                    return self.regression(&mut s).await;
+                }
+                Ok(max) if healthy => {
                     s.state_floor = Some(max);
                     s.counters.insert(point.clone(), (min, max));
                 }
@@ -373,7 +449,30 @@ impl MachineGuard {
         Ok(TickOutcome::Checkpointed { point, healthy })
     }
 
+    async fn regression(&self, s: &mut GuardState) -> Result<TickOutcome> {
+        // Freeze the history before the old process can increment past its floor.
+        s.last_forensic = None;
+        s.incident = None;
+        self.begin(s, Signal::StateRegression)
+            .await
+            .map(TickOutcome::Failover)
+            .context("application state regressed, recovery pending")
+    }
+
+    async fn review_copies(&self, s: &GuardState) -> Result<()> {
+        for abandoned in &s.copy_review {
+            self.cluster.discard_start(abandoned, None).await?;
+        }
+        Ok(())
+    }
+
     async fn cleanup(&self, s: &mut GuardState) {
+        // Keep reviewing uncertain copies until three stable replacement checkpoints.
+        match self.review_copies(s).await {
+            Ok(()) if s.incident.is_none() => s.copy_review.clear(),
+            Err(err) => tracing::warn!(%err, "copy reconciliation pending"),
+            _ => {}
+        }
         for id in s.cleanup.clone() {
             if id != s.current_machine && self.cluster.stop_and_remove(&id).await.is_ok() {
                 s.cleanup.remove(&id);
@@ -418,6 +517,7 @@ impl MachineGuard {
             );
             j.write(&format!("incident-{point}.json"), report)?;
         }
+        s.evidence_deadline_ms = Some(now_ms() + FORENSIC_WAIT.as_millis() as u64);
         s.phase = Phase::Evidence { signal, point };
         self.save(s, "evidence captured")?;
         self.finish_evidence(s).await
@@ -440,6 +540,7 @@ impl MachineGuard {
             _ => bail!("no pending forensic capture"),
         };
         tracing::warn!(machine=%s.current_machine, ?point, "forensic capture unconfirmed, retaining source");
+        s.evidence_deadline_ms = None;
         s.retained_sources.insert(s.current_machine.clone(), point);
         s.phase = Phase::Isolate(signal);
         self.save(s, "forensic capture unconfirmed, source retained")
@@ -447,10 +548,31 @@ impl MachineGuard {
 
     async fn finish_evidence(&self, s: &mut GuardState) -> Result<()> {
         if let Phase::Evidence { signal, point } = s.phase.clone() {
-            self.cluster.wait_ready(&point).await?;
-            s.last_forensic = Some(point);
-            s.phase = Phase::Isolate(signal);
-            self.save(s, "evidence ready")?;
+            // Old journals may have no deadline. Preserve the original capture time.
+            let deadline = s
+                .evidence_deadline_ms
+                .or_else(|| {
+                    s.transitions
+                        .back()
+                        .map(|(at, _)| at.saturating_add(FORENSIC_WAIT.as_millis() as u64))
+                })
+                .unwrap_or(0);
+            let remaining =
+                Duration::from_millis(deadline.saturating_sub(now_ms())).min(FORENSIC_WAIT);
+            if !remaining.is_zero() {
+                match tokio::time::timeout(remaining, self.cluster.wait_ready(&point)).await {
+                    Ok(Ok(())) => {
+                        s.evidence_deadline_ms = None;
+                        s.last_forensic = Some(point);
+                        s.phase = Phase::Isolate(signal);
+                        return self.save(s, "evidence ready");
+                    }
+                    Ok(Err(err)) if now_ms() < deadline => return Err(err),
+                    _ => {}
+                }
+            }
+            self.degrade_evidence(s)?;
+            tracing::warn!(%point, "forensic readiness deadline expired");
         }
         Ok(())
     }
@@ -463,7 +585,17 @@ impl MachineGuard {
             s.current_machine == report.machine_id && matches!(s.phase, Phase::Monitor),
             "stale or duplicate incident"
         );
-        self.evidence(&mut s, Signal::Crash, Some(report)).await
+        // A cancelled HTTP request must not strand the persisted intent. The tick
+        // cannot enter recovery until this handler releases the state lock.
+        self.wake.notify_one();
+        let result = self.evidence(&mut s, Signal::Crash, Some(report)).await;
+        // A timed-out point enters degraded recovery but is never acknowledged as ready.
+        result?;
+        anyhow::ensure!(
+            s.last_forensic.is_some(),
+            "forensic readiness deadline expired"
+        );
+        Ok(())
     }
 
     #[cfg(test)]
@@ -483,6 +615,9 @@ impl MachineGuard {
     }
 
     async fn begin(&self, s: &mut GuardState, signal: Signal) -> Result<FailoverOutcome> {
+        if !matches!(s.phase, Phase::Monitor) {
+            return self.resume(s).await;
+        }
         s.phase = Phase::Isolate(signal);
         self.save(s, "failure observed")?;
         self.resume(s).await
@@ -532,6 +667,11 @@ impl MachineGuard {
                             .fence(&source)
                             .await
                             .with_context(|| format!("fencing worker {source}"))?;
+                        if s.retained_sources.contains_key(&old) {
+                            s.pending_rejoins
+                                .get_or_insert_default()
+                                .insert(old.clone(), source.clone());
+                        }
                     } else {
                         anyhow::ensure!(
                             self.cluster.alive(&source).await?,
@@ -550,11 +690,21 @@ impl MachineGuard {
                     self.save(s, "source isolated")?;
                 }
                 Phase::Restore(signal) => {
+                    self.review_copies(s).await?;
+                    anyhow::ensure!(
+                        s.start_failures < MAX_START_ATTEMPTS,
+                        "start retry budget exhausted, inspect worker and storage"
+                    );
                     if signal == Signal::DeadWorker {
-                        anyhow::ensure!(
-                            self.cluster.dead_nodes().await?.contains(&source),
-                            "fenced worker rejoined, inspect before continuing"
-                        );
+                        if !self.cluster.dead_nodes().await?.contains(&source) {
+                            anyhow::ensure!(
+                                s.retained_sources.contains_key(&old)
+                                    && self.cluster.alive(&source).await?,
+                                "fenced worker rejoined, inspect before continuing"
+                            );
+                            self.cluster.confirm_placement(&old, &source).await?;
+                            self.cluster.stop(&old).await?;
+                        }
                     } else {
                         self.cluster.stop(&old).await?;
                     }
@@ -590,7 +740,7 @@ impl MachineGuard {
                         memory || !state_required,
                         "refusing cold boot with required application state"
                     );
-                    i.used_disk = !memory;
+
                     let point = if memory {
                         candidate.unwrap_or(latest)
                     } else {
@@ -614,34 +764,70 @@ impl MachineGuard {
                         labels,
                     };
                     s.next_replacement += 1;
+                    s.phase = Phase::Copying(req.clone(), signal);
+                    self.save(s, "disk copies requested")?;
+                    let disks = self.cluster.prepare_start(&req).await?;
+                    s.submitted_disks = Some(disks.clone());
                     s.phase = Phase::Starting(req.clone(), signal);
                     self.save(s, "start requested")?;
-                    let id = self.cluster.start_from_point(&req).await?;
+                    let id = self.cluster.start_prepared(&req, &disks).await?;
+                    s.submitted_disks = None;
+                    s.start_failures = 0;
                     s.phase = Phase::Check(req, signal, id);
                     self.save(s, "candidate created")?;
                 }
-                Phase::Starting(req, signal) => {
-                    let label = &req.labels["aegis.operation"];
+                Phase::Copying(req, signal) | Phase::Starting(req, signal) => {
+                    let label = req
+                        .labels
+                        .get("aegis.operation")
+                        .context("missing operation")?;
                     let machines = self
                         .cluster
                         .list_machines(Some(("aegis.operation", label)))
                         .await?;
+                    if machines.is_empty() {
+                        self.confirm_route(s, &old).await?;
+                        anyhow::ensure!(
+                            matches!(s.phase, Phase::Copying(..)) || s.submitted_disks.is_some(),
+                            "legacy start lacks disk IDs, verify manually"
+                        );
+                        self.cluster
+                            .discard_start(&req, s.submitted_disks.as_deref())
+                            .await?;
+                        let incomplete_copy = matches!(s.phase, Phase::Copying(..));
+                        if incomplete_copy {
+                            s.copy_review.push(req);
+                        }
+                        s.submitted_disks = None;
+                        s.start_failures += 1;
+                        s.phase = Phase::Restore(signal);
+                        self.save(s, "abandoned start cleaned")?;
+                        if incomplete_copy {
+                            // Re-read on the next tick before issuing another mutation.
+                            bail!("copy interrupted, checking for late disks before retry");
+                        }
+                        continue;
+                    }
                     let [m] = machines.as_slice() else {
                         bail!("ambiguous create {label}, inspect before retry")
                     };
                     anyhow::ensure!(
-                        m.name == req.name
+                        matches!(s.phase, Phase::Starting(..))
+                            && m.name == req.name
                             && m.worker.as_ref() == Some(&req.worker)
                             && m.labels.get("aegis.operation") == Some(label)
                             && m.phase == "running",
                         "unconfirmed candidate"
                     );
+                    s.submitted_disks = None;
+                    s.start_failures = 0;
                     s.phase = Phase::Check(req, signal, m.id.clone());
                     self.save(s, "candidate reconciled")?;
                 }
                 Phase::Check(req, signal, id) => {
                     self.confirm_route(s, &old).await?;
                     self.cluster.confirm_placement(&id, &req.worker).await?;
+                    s.incident.as_mut().context("missing incident")?.used_disk = !req.memory;
                     let ready = self.prober.ready(&id).await;
                     let valid = if let (true, Some(key)) = (ready, s.state_key()?) {
                         let (min, max) = *s
@@ -651,6 +837,12 @@ impl MachineGuard {
                         let restored = self.prober.state_value(&id, key).await?;
                         tracing::info!(min,max,restored,point=%req.point,machine=%id,key,"restore state audit");
                         let valid = (min..=max).contains(&restored);
+                        // A rollback may be reported while the replacement is still
+                        // restoring its state. Never route or recreate it on this signal.
+                        anyhow::ensure!(
+                            valid || signal != Signal::StateRegression,
+                            "restored state regressed, candidate remains unrouted"
+                        );
                         if valid {
                             s.state_floor = Some(restored);
                         }
@@ -1604,5 +1796,182 @@ mod tests {
         assert_eq!(h.cluster.starts().len(), 1);
         assert!(h.cluster.routes().is_empty());
         assert!(h.cluster.running().is_empty());
+    }
+    #[tokio::test]
+    async fn barrier_regression_survives_rebound_and_restart() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        struct Values(AtomicU64);
+        #[async_trait]
+        impl Prober for Values {
+            async fn probe(&self, _: &str) -> bool {
+                true
+            }
+            async fn public(&self) -> bool {
+                true
+            }
+            async fn counter(&self, machine: &str) -> Result<u64> {
+                Ok(if machine == "mch_old" {
+                    self.0.load(Ordering::Relaxed)
+                } else {
+                    37
+                })
+            }
+        }
+        let h = harness();
+        let dir = tempdir("rebound");
+        let mut protected = spec();
+        protected.labels.insert("ha.counter".into(), "true".into());
+        let values = Arc::new(Values(AtomicU64::new(37)));
+        let open = || {
+            MachineGuard::new(
+                protected.clone(),
+                h.cluster.clone(),
+                h.fencer.clone(),
+                values.clone(),
+            )
+            .durable(&dir)
+            .unwrap()
+        };
+        let guard = open();
+        guard.tick().await.unwrap();
+        h.cluster.stop_failure(true);
+        values.0.store(0, Ordering::Relaxed);
+        assert!(guard.tick().await.is_err());
+        drop(guard);
+        values.0.store(42, Ordering::Relaxed);
+        let guard = open();
+        for _ in 0..4 {
+            let _ = guard.tick().await;
+        }
+        assert!(
+            h.cluster.removed_points().is_empty(),
+            "lost 37 after rebound"
+        );
+        assert!(h.cluster.starts().is_empty());
+        assert!(h.cluster.stops() >= 1);
+        h.cluster.stop_failure(false);
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {
+            panic!("missing recovery")
+        };
+        assert_eq!(replaced(outcome).point, "pnt-1");
+        assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_no_machine_retries_are_bounded_across_restarts() {
+        let h = harness();
+        let dir = tempdir("retry");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.reject_starts(10);
+        assert!(guard.failover(Signal::Crash).await.is_err());
+        drop(guard);
+        for _ in 0..7 {
+            assert!(reopen(&h, &dir).unwrap().tick().await.is_err());
+        }
+        assert_eq!(h.cluster.starts().len(), 3);
+        assert!(h.cluster.running().is_empty());
+        assert!(h.cluster.removed_points().is_empty());
+        assert!(h.cluster.routes().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_expired_evidence_retains_and_recovers_on_live_worker() {
+        let h = harness();
+        let dir = tempdir("expired");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        drop(guard);
+        // Simulate downtime beyond the deadline without sleeping in the test.
+        let file = dir.join("state.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json["evidence_deadline_ms"] = 1.into();
+        std::fs::write(file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {
+            panic!("missing recovery")
+        };
+        assert_eq!(replaced(outcome).point, "pnt-1");
+        assert!(h.cluster.stops() > 0);
+        assert!(h.cluster.deletions().is_empty());
+        let state = guard.state.lock().await;
+        assert_eq!(
+            state.retained_sources.get("mch_old"),
+            Some(&Some("pnt-2".into()))
+        );
+        assert!(state.last_forensic.is_none());
+        drop(state);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_legacy_fenced_rejoin_survives_upgrade() {
+        let h = harness();
+        let dir = tempdir("legacy-rejoin");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+        guard.tick().await.unwrap();
+        drop(guard);
+        let file = dir.join("state.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("pending_rejoins");
+        std::fs::write(file, serde_json::to_vec(&json).unwrap()).unwrap();
+        h.cluster.rejoin("worker-0");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 1);
+        assert!(h.cluster.deletions().is_empty());
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn barrier_rejoin_stops_retained_source_without_deletion() {
+        let h = harness();
+        let dir = tempdir("rejoin");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+        guard.tick().await.unwrap();
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        assert_eq!(h.cluster.stops(), 0);
+        h.cluster.rejoin("worker-0");
+        h.cluster.stop_failure(true);
+        assert!(
+            guard.tick().await.is_err(),
+            "must surface an unconfirmed rejoin stop"
+        );
+        h.cluster.stop_failure(false);
+        guard.tick().await.unwrap();
+        assert!(h.cluster.stops() >= 2);
+        assert!(h.cluster.deletions().is_empty());
+        assert_eq!(h.cluster.starts().len(), 1);
+        assert_eq!(
+            guard.state.lock().await.retained_sources["mch_old"].as_deref(),
+            Some("pnt-2")
+        );
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

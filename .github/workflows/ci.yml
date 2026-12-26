@@ -41,6 +41,7 @@ jobs:
           python3 tests/recorder.py target/release
           python3 tests/restart.py target/release/guardiand
           python3 tests/benchmark.py
+          python3 tests/entrypoint.py
 
       - name: Build pinned bpftime interpreter and check the native filter
         run: |

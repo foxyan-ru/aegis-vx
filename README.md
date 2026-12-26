@@ -18,7 +18,7 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,siz
 1. The [recorder test](tests/recorder.py) launches the real counter and guest agent, issues 32 increments and checks that sampled events reached the recorder.
 2. The [restart test](tests/restart.py) runs the real controller against a simulated Virtax CLI. The simulator applies a route change and deliberately loses the reply. The controller restarts with the same journal and reads back the route before retiring the old machine.
 
-Expect a route error during the second test, then `PASS — one copy, one candidate, one route change, verified before retirement` and a zero exit code. The second restart scenario injects a failed forensic capture, a reset to zero and three unsuccessful source stops. Expect `PASS — preserved 37 across failed capture, source reset and restarts`. The simulator supplies the counter value. Real memory restoration requires Virtax.
+Expect a route error during the second test, then `PASS — one copy, one candidate, one route change, verified before retirement` and a zero exit code. The second restart scenario injects a failed forensic capture, a reset to zero and three unsuccessful source stops. Expect `PASS — preserved 37 across failed capture, source reset and restarts`. Two more scenarios exercise a lost disk copy response, a rejected create and a committed machine temporarily missing from the listing. The simulator supplies the counter value. Real memory restoration requires Virtax.
 
 [Local Linux and VPS instructions](deploy/LAB.md) · [Real Virtax lab](deploy/VIRTAX.md) · [AWS lab](deploy/AWS.md) · [Evidence and open tests](VALIDATION.md) · [Recovery design](DESIGN.md)
 
@@ -43,7 +43,7 @@ The [application recorder](bpf/flight-recorder/README.md) samples loopback UDP e
 
 ## Verify application state
 
-For an application that exposes `{"revision":37}` at `GET /state`, set `ha.state_key=revision` on a fresh protected workload. Use a top-level unsigned 64-bit integer that never decreases during normal operation. The controller reads it over the guest tunnel, rejects regressions during monitoring and requires a restored value within the checkpoint's bounds. A missing or invalid field blocks validation. Disk-only recovery is disabled. The demo's `ha.counter=true` selects `counter`. Choose one label. A single field cannot establish database consistency.
+For an application that exposes `{"revision":37}` at `GET /state`, set `ha.state_key=revision` on a fresh protected workload. Use a top-level unsigned 64-bit integer that never decreases during normal operation. The controller reads it over the guest tunnel. A decrease triggers source isolation and recovery from the last good checkpoint, even if the old process later exceeds the previous value. The replacement must fall within the checkpoint's bounds. A missing or invalid field blocks validation. Disk-only recovery is disabled. The demo's `ha.counter=true` selects `counter`. Choose one label. A single field cannot establish database consistency.
 
 ## AWS test results
 
