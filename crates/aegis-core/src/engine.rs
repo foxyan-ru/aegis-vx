@@ -15,7 +15,8 @@ pub const MAX_POINT_ATTEMPTS: usize = 3;
 /// Consecutive failed probes before a machine is treated as hung.
 pub const HANG_PROBE_THRESHOLD: u32 = 3;
 const MAX_START_ATTEMPTS: u8 = 3;
-const FORENSIC_WAIT: Duration = Duration::from_secs(120);
+// Leave headroom for a 90s capture command inside the trigger's 180s timeout.
+const FORENSIC_WAIT: Duration = Duration::from_secs(60);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -171,6 +172,9 @@ struct GuardState {
     submitted_disks: Option<Vec<PointDisk>>,
     #[serde(default)]
     start_failures: u8,
+    /// Copy requests whose final reply may have been lost before disk inventory caught up.
+    #[serde(default)]
+    copy_review: Vec<StartRequest>,
     transitions: std::collections::VecDeque<(u64, String)>,
 }
 
@@ -224,6 +228,7 @@ impl MachineGuard {
             pending_rejoins: BTreeMap::new(),
             submitted_disks: None,
             start_failures: 0,
+            copy_review: Vec::new(),
             transitions: Default::default(),
         };
         Self {
@@ -439,7 +444,20 @@ impl MachineGuard {
             .context("application state regressed, recovery pending")
     }
 
+    async fn review_copies(&self, s: &GuardState) -> Result<()> {
+        for abandoned in &s.copy_review {
+            self.cluster.discard_start(abandoned, None).await?;
+        }
+        Ok(())
+    }
+
     async fn cleanup(&self, s: &mut GuardState) {
+        // Keep reviewing uncertain copies until three stable replacement checkpoints.
+        match self.review_copies(s).await {
+            Ok(()) if s.incident.is_none() => s.copy_review.clear(),
+            Err(err) => tracing::warn!(%err, "copy reconciliation pending"),
+            _ => {}
+        }
         for id in s.cleanup.clone() {
             if id != s.current_machine && self.cluster.stop_and_remove(&id).await.is_ok() {
                 s.cleanup.remove(&id);
@@ -552,8 +570,10 @@ impl MachineGuard {
             s.current_machine == report.machine_id && matches!(s.phase, Phase::Monitor),
             "stale or duplicate incident"
         );
-        let result = self.evidence(&mut s, Signal::Crash, Some(report)).await;
+        // A cancelled HTTP request must not strand the persisted intent. The tick
+        // cannot enter recovery until this handler releases the state lock.
         self.wake.notify_one();
+        let result = self.evidence(&mut s, Signal::Crash, Some(report)).await;
         // A timed-out point enters degraded recovery but is never acknowledged as ready.
         result?;
         anyhow::ensure!(
@@ -653,6 +673,7 @@ impl MachineGuard {
                     self.save(s, "source isolated")?;
                 }
                 Phase::Restore(signal) => {
+                    self.review_copies(s).await?;
                     anyhow::ensure!(
                         s.start_failures < MAX_START_ATTEMPTS,
                         "start retry budget exhausted, inspect worker and storage"
@@ -756,17 +777,26 @@ impl MachineGuard {
                         self.cluster
                             .discard_start(&req, s.submitted_disks.as_deref())
                             .await?;
+                        let incomplete_copy = matches!(s.phase, Phase::Copying(..));
+                        if incomplete_copy {
+                            s.copy_review.push(req);
+                        }
                         s.submitted_disks = None;
                         s.start_failures += 1;
                         s.phase = Phase::Restore(signal);
                         self.save(s, "abandoned start cleaned")?;
+                        if incomplete_copy {
+                            // Re-read on the next tick before issuing another mutation.
+                            bail!("copy interrupted, checking for late disks before retry");
+                        }
                         continue;
                     }
                     let [m] = machines.as_slice() else {
                         bail!("ambiguous create {label}, inspect before retry")
                     };
                     anyhow::ensure!(
-                        m.name == req.name
+                        matches!(s.phase, Phase::Starting(..))
+                            && m.name == req.name
                             && m.worker.as_ref() == Some(&req.worker)
                             && m.labels.get("aegis.operation") == Some(label)
                             && m.phase == "running",
