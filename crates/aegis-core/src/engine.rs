@@ -167,7 +167,7 @@ struct GuardState {
     evidence_deadline_ms: Option<u64>,
     /// Retained writers that could start when a fenced host returns.
     #[serde(default)]
-    pending_rejoins: BTreeMap<MachineId, String>,
+    pending_rejoins: Option<BTreeMap<MachineId, String>>,
     #[serde(default)]
     submitted_disks: Option<Vec<PointDisk>>,
     #[serde(default)]
@@ -225,7 +225,7 @@ impl MachineGuard {
             last_promotion: None,
             state_floor: None,
             evidence_deadline_ms: None,
-            pending_rejoins: BTreeMap::new(),
+            pending_rejoins: Some(BTreeMap::new()),
             submitted_disks: None,
             start_failures: 0,
             copy_review: Vec::new(),
@@ -266,6 +266,21 @@ impl MachineGuard {
                         .map(|&(_, max)| max);
                 }
                 saved.version = 2;
+                journal.write("state.json", &saved)?;
+            }
+            // Early v2 journals stored the last verified fence but had no rejoin queue.
+            if saved.pending_rejoins.is_none() {
+                let mut pending = BTreeMap::new();
+                if let Some(report) = &saved.last_promotion {
+                    if let Some(worker) = &report.fenced_worker {
+                        if saved.retained_sources.contains_key(&report.old_machine)
+                            && report.old_machine != saved.current_machine
+                        {
+                            pending.insert(report.old_machine.clone(), worker.clone());
+                        }
+                    }
+                }
+                saved.pending_rejoins = Some(pending);
                 journal.write("state.json", &saved)?;
             }
             *state = saved;
@@ -323,7 +338,7 @@ impl MachineGuard {
     }
 
     async fn check_rejoins(&self, s: &mut GuardState) -> Result<()> {
-        for (id, worker) in s.pending_rejoins.clone() {
+        for (id, worker) in s.pending_rejoins.get_or_insert_default().clone() {
             if !self.cluster.alive(&worker).await? {
                 continue;
             }
@@ -332,7 +347,7 @@ impl MachineGuard {
                 .stop(&id)
                 .await
                 .context("retained source stop unconfirmed")?;
-            s.pending_rejoins.remove(&id);
+            s.pending_rejoins.get_or_insert_default().remove(&id);
             self.save(s, "retained source stopped on rejoin")?;
         }
         Ok(())
@@ -653,7 +668,9 @@ impl MachineGuard {
                             .await
                             .with_context(|| format!("fencing worker {source}"))?;
                         if s.retained_sources.contains_key(&old) {
-                            s.pending_rejoins.insert(old.clone(), source.clone());
+                            s.pending_rejoins
+                                .get_or_insert_default()
+                                .insert(old.clone(), source.clone());
                         }
                     } else {
                         anyhow::ensure!(
