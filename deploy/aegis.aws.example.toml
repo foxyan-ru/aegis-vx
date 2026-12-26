@@ -1,0 +1,35 @@
+# Example Aegis-VX guardiand config. Copy to a private aegis.toml and fill in real values.
+# This is separate from virtax's cluster.toml (which virtax-install uses).
+
+# Workers in order of failover preference.
+workers = ["worker-0", "worker-1"]
+
+# Replacement machines use device=network_id attachments.
+# Use vx network list --json to find the managed guest network.
+networks = ["eth0=REPLACE_WITH_NET_ID"]
+
+# Health probe made from ctl through the routed port.
+probe_url = "http://10.0.1.10:30080/health"
+probe_timeout_ms = 2000
+discover_interval_secs = 5
+
+# Optionally override the vx binary or API endpoint.
+# vx_bin = "vx"
+# virtax_api = "http://127.0.0.1:7400"
+
+# See AWS.md before enabling this block. It can stop both workers.
+# Dead-worker fencing via the EC2 API (StopInstances + DescribeInstances using
+# IMDSv2 role credentials on ctl). The ctl instance role needs
+# ec2:StopInstances on the worker ARNs and ec2:DescribeInstances on *.
+# Without this block, crash and hang recovery still work, but dead-worker
+# failover fails closed because no real EC2 fence can be proven.
+# ec2_region = "eu-north-1"
+# [worker_instances]
+# worker-0 = "i-REPLACE_WITH_WORKER_0_INSTANCE_ID"
+# worker-1 = "i-REPLACE_WITH_WORKER_1_INSTANCE_ID"
+
+# Routes restored on every replacement.
+[[routes]]
+port = "REPLACE_WITH_PORT_RESOURCE_ID"
+device = "eth0"
+guest_port = 8080

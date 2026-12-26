@@ -2,6 +2,8 @@
 
 A Rust controller that restores a [Virtax](https://virtax.dev) microVM from a checkpoint and moves its existing ingress port to the replacement. The demo application keeps a counter entirely in RAM. A fresh process can pass a health check while returning zero, so the controller can also check the recovered value before sending traffic to it.
 
+**Tested on AWS EC2 with Virtax 0.1.21.** In one live crash trial, the replacement on the other worker restored the in-memory counter to **42**. The next increment through the same public port returned **43**. See the [seven reported results](#aws-test-results) and the [EC2 and S3 setup](deploy/AWS.md).
+
 **Experimental.** One controller manages one workload and one TCP port. The default lab runs inside an isolated container. A live controller can stop machines and delete their disks. A [known capture failure](VALIDATION.md#known-failure-under-simulation) can cause the controller to prune the last good checkpoint.
 
 ## Try it with Docker
@@ -18,7 +20,7 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,siz
 
 Expect a route error during the second test, then `PASS — one copy, one candidate, one route change, verified before retirement` and a zero exit code. The simulator supplies the counter value. Real memory restoration requires Virtax.
 
-[Local Linux and VPS instructions](deploy/LAB.md) · [Real Virtax lab](deploy/VIRTAX.md) · [Evidence and open tests](VALIDATION.md) · [Recovery design](DESIGN.md)
+[Local Linux and VPS instructions](deploy/LAB.md) · [Real Virtax lab](deploy/VIRTAX.md) · [AWS lab](deploy/AWS.md) · [Evidence and open tests](VALIDATION.md) · [Recovery design](DESIGN.md)
 
 ## How recovery works
 
@@ -39,9 +41,23 @@ client ──▶ same ingress port ──┬─▶ original VM       (before)
 
 The [application recorder](bpf/flight-recorder/README.md) samples loopback UDP events into a 5,000-event ring. The default filter is Rust. The optional bpftime backend runs a fixed eBPF filter in userspace. Kernel tracing and OOM attribution remain future work.
 
-## Evidence and limitations
+## AWS test results
 
-The project owner reports cross-worker crash and hang recoveries, an operator-initiated worker stop and a controlled rejoin on Virtax 0.1.21. [Validation notes](VALIDATION.md) separate those observations from automated checks and open questions. The crash demo has been recorded and is awaiting publication.
+The live lab used one control and ingress host, two EC2 workers and a shared S3 pool. Clients used the same HTTP endpoint on port `30080` before and after recovery. The original report covers one or two runs per scenario.
+
+| Scenario | Result | Observed on AWS |
+| --- | --- | --- |
+| Baseline | PASS | The counter matched acknowledged writes. Three healthy checkpoints had equal lower and upper bounds. |
+| Controller restart | PASS | The new process retained the journal, saved checkpoints and workload ownership. |
+| Application crash | PASS | After SIGABRT (6), a forensic point became ready. The replacement restored the counter and accepted another increment. |
+| Application hang | PASS | After SIGSTOP, failed probes led to isolation and recovery with the expected counter. |
+| Operator-initiated worker stop | PASS | The EC2 fencer stopped the source worker. The survivor restored the counter and took over the port. |
+| Controlled rejoin | PASS | The returning worker became healthy. The stale guest was retired, cleanup finished and one writer remained. |
+| Cross-worker placement | PASS | With faults on alternating workers, each crash or hang promoted a replacement on the other worker. |
+
+The [AWS trial report](VALIDATION.md#aws-lab-results) documents the fault methods, counter readings and evidence limits. The worker stop used the controller's fence endpoint. Independent partition detection and recovery-time distributions remain untested.
+
+## Limitations
 
 Restoring a previous point can lose later acknowledged writes, repeat external effects and drop open connections. The counter check disables disk-only fallback for that workload. Local disk loss, control-host failure, multiple active controllers and application-level consistency are outside the demonstrated scope.
 

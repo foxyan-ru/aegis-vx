@@ -1,0 +1,46 @@
+# Example virtax cluster.toml for Aegis-VX. Replace placeholders before use.
+# See AWS.md for networking, worker roles and the shared S3 pool.
+# Keep real values in a private file. Never commit keys or .virtax-state/.
+
+[cluster]
+name_servers = ["1.1.1.1", "8.8.8.8"]
+# Use the release default for the initial worker failure baseline.
+
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["10.0.1.10/32"]
+only = [{ from = 30000, to = 32767 }]
+
+[cluster.worker]
+outside = "ens5"
+
+[cluster.worker.storage.pools.data]
+store = "s3"
+endpoint = "https://s3.eu-north-1.amazonaws.com"
+bucket = "replace-with-private-bucket"
+prefix = "aegis/data"
+region = "eu-north-1"
+size = "256GiB"
+
+[[control]]
+name = "ctl-0"
+ssh = "ubuntu@ctl-lab"
+at = "10.0.1.10"
+
+[[ingress]]
+name = "ingress-0"
+ssh = "ubuntu@ctl-lab"
+at = "10.0.1.11"
+addresses = ["10.0.1.10"]
+edge = ["ens5"]
+
+[[worker]]
+name = "worker-0"
+ssh = "ubuntu@worker-0-lab"
+at = "10.0.1.20"
+
+[[worker]]
+name = "worker-1"
+ssh = "ubuntu@worker-1-lab"
+at = "10.0.1.21"
