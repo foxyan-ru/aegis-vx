@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run guardiand twice against an isolated, file-backed vx simulator."""
+"""Restart guardiand against an isolated, file-backed vx simulator."""
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 
@@ -41,7 +42,7 @@ def simulate(root, args):
         assert args[3] == "8080"
         line = sys.stdin.readline()
         if line.startswith("GET /state "):
-            value = 37 if args[2] == "mch_old" else int((root / "restored").read_text())
+            value = int((root / ("source" if args[2] == "mch_old" else "restored")).read_text())
             print('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n' + json.dumps({"counter": value}), flush=True)
             return
         assert line.startswith("GET /health ")
@@ -50,6 +51,11 @@ def simulate(root, args):
         print("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nok", flush=True)
         return
     if op == "machine capture":
+        if (root / "reject-capture").exists():
+            (root / "reject-capture").unlink()
+            # The app restarts from zero but still returns HTTP 200 on /health.
+            (root / "source").write_text("0")
+            sys.exit(1)
         points = list(root.glob("pnt_*"))
         name = f"pnt_{len(points)+1}"
         (root / name).touch()
@@ -64,6 +70,8 @@ def simulate(root, args):
         return {}
     if op == "machine stop":
         assert args[2] == "mch_old"
+        if (root / "hold-stop").exists():
+            sys.exit(1)
         (root / "stopped").touch()
         return {}
     if op == "machine create":
@@ -93,7 +101,8 @@ def wait_for(child, condition):
     raise TimeoutError("expected transition did not occur")
 
 
-def run(root, binary):
+def run(root, binary, degraded=False):
+    (root / 'source').write_text('37')
     route = root / "target"
     route.write_text("mch_old")
     (root / "restored").write_text("37")
@@ -136,9 +145,30 @@ guest_port = 8080
                                      {"content-type": "application/json",
                                       "x-aegis-token": "local-fixture"})
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with client.open(req, timeout=5) as response:
-            assert response.status == 202
-        assert json.loads((state.parent / "incident-pnt_2.json").read_text()) == report
+        if degraded:
+            (root / "reject-capture").touch()
+            (root / "hold-stop").touch()
+            try:
+                client.open(req, timeout=10)
+                raise AssertionError("failed capture was acknowledged")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 503
+            assert (root / "source").read_text() == "0"
+            assert json.loads((state.parent / "incident-degraded-1.json").read_text()) == report
+            first.kill()
+            first.wait()
+            first = subprocess.Popen(cmd, env=env)
+            wait_for(first, lambda: (root / "calls").read_text().count("machine stop") >= 3)
+            snapshot = json.loads(state.read_text())
+            assert snapshot["counters"] == {"pnt_1": [37, 37]}
+            assert snapshot["phase"] == {"Isolate": "Crash"}
+            assert snapshot["retained_sources"] == {"mch_old": None}
+            assert not (root / "created").exists()
+            (root / "hold-stop").unlink()
+        else:
+            with client.open(req, timeout=10) as response:
+                assert response.status == 202
+            assert json.loads((state.parent / "incident-pnt_2.json").read_text()) == report
         wait_for(first, lambda: route.read_text() == "mch_new")
         assert "Route" in json.loads(state.read_text())["phase"]
         assert not (root / "removed").exists()
@@ -147,6 +177,21 @@ guest_port = 8080
         first.wait()
     second = subprocess.Popen(cmd, env=env)
     try:
+        if degraded:
+            wait_for(second, lambda: json.loads(state.read_text())["current_machine"] == "mch_new")
+            snapshot = json.loads(state.read_text())
+            assert snapshot["last_promotion"]["point"] == "pnt_1"
+            assert snapshot["last_promotion"]["new_machine"] == "mch_new"
+            assert snapshot["last_forensic"] is None
+            assert not snapshot["cleanup"] and not (root / "removed").exists()
+            assert (root / "verified").exists()
+            calls = (root / "calls").read_text()
+            assert calls.count("machine capture mch_old") == 2
+            assert "point remove" not in calls and "machine remove" not in calls
+            for op in ("machine create", "disk copy", "port route"):
+                assert calls.count(op) == 1, calls
+            print("PASS — preserved 37 across failed capture, source reset and restarts")
+            return
         wait_for(second, lambda: (root / "removed").exists())
         assert json.loads(state.read_text())["current_machine"] == "mch_new"
         calls = (root / "calls").read_text()
@@ -166,5 +211,7 @@ if __name__ == "__main__":
         if result is not None:
             print(json.dumps(result))
     else:
-        with tempfile.TemporaryDirectory() as folder:
-            run(Path(folder), sys.argv[1] if len(sys.argv) > 1 else "target/debug/guardiand")
+        for degraded in (False, True):
+            with tempfile.TemporaryDirectory() as folder:
+                run(Path(folder), sys.argv[1] if len(sys.argv) > 1 else "target/debug/guardiand",
+                    degraded=degraded)

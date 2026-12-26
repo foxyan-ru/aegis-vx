@@ -108,7 +108,7 @@ Extend the application recorder with kernel events only after verifying guest su
 
 ## 8. Implementation order
 
-1. Close the P0 cases, starting with durable handling of capture failures.
+1. Verify the P0 suite on the deployment SHA and collect [live recovery evidence](deploy/LIVE_TESTS.md).
 2. Track partial disk copies, bound retries and test lost acknowledgements independently of ordinary command failures.
 3. Exercise two successive webhook incidents and test discovery with multiple or stale candidates.
 4. Repeat manual restore on a documented non-cloud setup. Verify incident contents and isolated crash replay before expanding recorder scope.
@@ -117,9 +117,9 @@ Extend the application recorder with kernel events only after verifying guest su
 
 Run a continuous external writer that records timestamped successful increments and a separate reader sampling state. The [polling script](chaos/poll_state.sh) only reads. For hang tests, identify and verify the suspended demo process. The hang script checks the recorded child PID, executable and stopped state. Separate operator fencing from independent failure detection.
 
-The following table is for a future ten-trial series per scenario. Include unsuccessful and blocked runs. Use one external clock for fault injection and public recovery. Record first failed request, detection, fence confirmation, point selection, copy, boot, direct readiness, route change and three consecutive successful public checks. Report elapsed time from fault to the first of those three successes and the sampling interval.
+The following table is for a future ten-trial series per scenario. Use [the observer](chaos/benchmark.py) for paused-counter trials and label its manual marker separately from actual fault timestamps. Keep controller restart checks separate from cross-worker timing runs. Include unsuccessful and blocked runs. Use one external clock for fault injection and public recovery. Record first failed request, detection, fence confirmation, point selection, copy, boot, direct readiness, route change and three consecutive successful public checks. Report elapsed time from fault to the first of those three successes and the sampling interval.
 
-| Scenario | Successful / attempted | Median / worst recovery | Lost acknowledged writes | Orphans |
+| Scenario | Successful / attempted | Median / p95 / worst recovery | Lost acknowledged writes | Orphans |
 | --- | --- | --- | --- | --- |
 | Worker loss | Pending | — | — | — |
 | Application abort | Pending | — | — | — |
