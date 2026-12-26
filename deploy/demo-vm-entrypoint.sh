@@ -14,10 +14,10 @@ fi
 agent_pid=$!
 trap 'kill "$agent_pid" 2>/dev/null || true; exit 0' TERM INT
 
-while true; do
-    /usr/local/bin/demo-app &
-    demo_pid=$!
-    echo "$demo_pid" > /run/aegis-demo.pid
-    wait "$demo_pid" || true
-    sleep 1
-done
+/usr/local/bin/demo-app &
+demo_pid=$!
+echo "$demo_pid" > /run/aegis-demo.pid
+wait "$demo_pid" || true
+# Keep PID 1 and the agent alive for evidence. Only the controller restores the writer.
+rm -f /run/aegis-demo.pid
+wait "$agent_pid"
