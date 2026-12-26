@@ -1,8 +1,54 @@
 # Aegis-VX
 
-A Rust controller for testing checkpoint recovery on [Virtax](https://virtax.dev). The project asks whether a stateful application can resume on another worker from a ready Virtax point and serve the same public port after the original worker fails.
+A Rust controller for self-healing checkpoint failover and an eBPF flight recorder for [Virtax](https://virtax.dev) microVMs. It recovers a stateful HTTP counter on a second worker from a ready Virtax point and keeps the same public port serving after the original worker fails.
 
-**Experimental.** Use a disposable workload on dedicated test workers. The controller can stop an entire EC2 worker and remove machines and disks. Cross-worker recovery and forensic replay have not been validated on a live cluster.
+**Hackathon entry.** Built for the Virtax Holiday Hackathon (21 Dec 2026 – 2 Jan 2027). Cross-worker crash, hang, worker-loss and rejoin were validated on a live two-worker AWS lab; see [Built during the hackathon](#built-during-the-hackathon) below.
+
+**Experimental.** Use a disposable workload on dedicated test workers. The controller can stop an entire EC2 worker and remove machines and disks.
+
+## Built during the hackathon
+
+All code, tests, lab work and the demo video were produced between 21 Dec 2026 and 2 Jan 2027. Everything is Rust (no Go); eBPF is Rust via `aya`.
+
+### What was built
+
+| Piece | Purpose |
+| --- | --- |
+| `aegis-core` recovery engine | Evidence → Isolate → Restore → Starting → Check → Route → Verify phases, durable phase journal, incident tracking, counter restore audit, point retention (`MAX_POINT_ATTEMPTS=3`) |
+| EC2 fencing (`Ec2Fencer`) | SigV4/IMDSv2 worker stop on dead-worker detection; operator fence endpoint for controlled tests; fail-closed `LoggingFencer` when unconfigured |
+| Crash catcher + trigger | `core_pattern` pipe in the demo guest, worker-side `WhoIs` identity over gRPC, crash report forwarding to `guardiand` with a shared secret |
+| `guardiand` HTTP API | Health, crash webhook, operator `/fence`, journal-backed state, env-guarded admin token |
+| Flight recorder (`aegis-agent`) | 5,000-event ring, default Rust policy (`seq % 16 == 0 \|\| wait >= 1000us`), optional bpftime eBPF filter, forensic signal/increment capture |
+| `demo-app` | In-memory HTTP counter with `/health`, `/state`, `/increment`, `/simulate-crash` |
+| CI + release pipeline | GitHub Actions: fmt, clippy `-D warnings`, release build, workspace tests, integration tests; release package with SHA256SUMS and manifest |
+| Chaos + observation scripts | Crash/hang/worker-loss triggers, state poller, continuous counter writer, read-only `observe.py` for asciicast capture |
+| Demo video | Terminal Studio rendering of a real crash-recovery trial (1600×900, silent, ≤3 min) |
+
+### Live lab results (two-worker AWS cluster, Virtax 0.1.21)
+
+All faults were injected through the **public** URL `http://<ctl>:30080` after the security group was opened. Counter values are guest `/state` reads after recovery.
+
+| Trial | Fault | Result | Evidence |
+| --- | --- | --- | --- |
+| Baseline | — | PASS | Ack writes match counter; 3 healthy points with equal bounds |
+| Control restart | `systemctl restart aegis-guardian` | PASS | New PID; journal, points and ownership retained |
+| Crash | `POST /simulate-crash` (SIGSEGV → core pipe) | PASS | `promotion verified`; forensic point ready (`signal=6`); counter restored exactly; next increment succeeds |
+| Hang | `kill -STOP` on demo-app | PASS | Probe failures → isolate → restore; counter restored exactly |
+| Worker loss | Operator fence → EC2 stop of source worker | PASS | DeadWorker detected; promote on surviving worker; `fenced_worker: Some(...)`; counter restored exactly |
+| Controlled rejoin | Start stopped worker in EC2 Console | PASS | Worker rejoins `alive`; stale machine retired; cleanup empties; no double-writer |
+| Cross-worker crash/hang | Faults alternating workers | PASS | Each promotion landed on the *other* worker; counter never lost an acknowledged write |
+
+Representative crash promotion: `mch_5da6…(worker-1) → mch_179e…(worker-0)`, restore audit `min=max=42`, forensic `pnt_6024…` ready, public increment → 43.
+
+### What this proves and what it does not
+
+**Proven on the live lab:** same public port survives crash, hang and worker loss; acknowledged in-memory counter restores exactly; one active machine after each cutover; controlled rejoin without duplicate guard; crash produces a readable forensic point.
+
+**Not claimed:** multi-route/host-routing, database consistency, unannounced network partitions, or a statistical recovery-time bound. Worker-loss was operator-initiated (documented fence path), not an unannounced partition. P0-4 (capture/point-wait failure injection) and full 10-trial timing distributions remain open in [PLAN.md §4](PLAN.md#4-recovery-regression-matrix).
+
+### Demo video
+
+Silent 1600×900 terminal replay of a real crash trial (2026-12-26): Monitor → Isolate with forensic `signal=6 increments=4` → replacement Monitor → route matches journal → point bounds `[45,45]` → guest counter restored to 45. Rendered from an `observe.py` asciicast with Terminal Studio; no sample or faked output.
 
 ## What works in the source tree
 

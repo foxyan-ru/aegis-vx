@@ -6,6 +6,18 @@ Recover one stateful HTTP counter on a second Virtax worker using a ready point 
 
 **Next step** — finish worker-1 after checking the existing worker against [section 5](#5-aws-test-cluster). Reuse the VPC, bucket, roles and instances that pass the checks. No live AWS resources have been inspected for this document.
 
+### Hackathon compliance checklist
+
+| Requirement | Status | Notes |
+| --- | --- | --- |
+| Registered for the Virtax Holiday Hackathon | Done | Solo entry, 21 Dec 2026 – 2 Jan 2027 |
+| Starred `boxd-sh/virtax` | Done | Required by submission rules |
+| Joined boxd Discord `#virtax-hackathon` | Done | Community channel |
+| Joined boxd Discord `#virtax-bugs` | Done | Bug-report channel |
+| Public repo with README (what / how / what was built) | Done | See [README — Built during the hackathon](README.md#built-during-the-hackathon) |
+| Demo video ≤ 3 min | Done | Silent 1600×900 terminal replay of a real crash trial, 124.8 s |
+| Submitted before 2 Jan 2027, 23:59 CET | Pending | https://virtax.dev/hackathon/submit |
+
 ## 2. Scope and limits
 
 Use two dedicated x86-64 workers, one control and ingress host, one S3 pool, one protected workload and one public port. The same subnet keeps this a single-zone worker recovery experiment. Control-host, ingress, regional and storage outages are outside the availability claim.
