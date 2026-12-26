@@ -1,0 +1,14 @@
+# Run the existing loopback tests with no cluster or host mounts.
+FROM rust:1.93-slim-bookworm AS build
+RUN --mount=type=bind,target=/src --mount=type=secret,id=ca_bundle,target=/etc/ssl/certs/ca-certificates.crt \
+    cd /src && CARGO_TARGET_DIR=/out cargo build --locked --release -p guardiand -p demo-app -p aegis-agent
+
+FROM python:3.12-slim-bookworm
+WORKDIR /lab
+COPY --from=build --chmod=0555 /out/release/guardiand /out/release/aegis-agent /out/release/demo-app /lab/bin/
+COPY --chmod=0444 tests/recorder.py tests/restart.py tests/lab.sh /lab/
+# Precompile frequent imports for the short-lived simulated CLI processes.
+RUN python3 -c "import http.server, urllib.request, subprocess, tempfile, json"
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 65532:65532
+ENTRYPOINT ["/bin/sh", "/lab/lab.sh"]
