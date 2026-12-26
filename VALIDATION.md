@@ -17,7 +17,7 @@ Previously, a failed forensic capture returned HTTP 503 while the guard remained
 
 The [process regression](tests/restart.py) runs the real controller with a simulated Virtax CLI. It rejects forensic capture, resets the source to zero, checks for HTTP 503 and the saved report, restarts the process and refuses three source stops. The only bounds remain `[37,37]`. Once isolation succeeds the controller restores from `pnt_1`, reconciles a lost route reply across another restart and keeps the old source out of automatic cleanup. The simulated guest supplies the restored value. This test exercises selection and ordering.
 
-The [engine tests](crates/aegis-core/src/engine.rs) also cover interrupted capture, a pending point during worker death, periodic capture failure followed by state regression and v1 journal upgrade. Live confirmation on the new revision remains pending.
+The [engine tests](crates/aegis-core/src/engine.rs) also cover interrupted capture, a pending point during worker death, periodic capture failure followed by state regression and v1 journal upgrade. The rebound test blocks the source stop, restarts the controller and advances the original from 0 to 42. The replacement still uses the point at 37. The [entrypoint test](tests/entrypoint.py) checks that the agent stays up while the simulated app launches just once. The process test accepts a crash with a 120-second capture interval and requires recovery to start inside its 20-second observation window. Live confirmation on the new revision remains pending.
 
 ## AWS lab results
 
@@ -55,8 +55,8 @@ IDs refer to [the regression matrix](PLAN.md#4-recovery-regression-matrix). The 
 | P0-1 | Tested | Direct readiness rejects a 503 from the candidate while ingress returns 200. The inverse case also passes. |
 | P0-2 | Tested | Delayed death and death during pending evidence both require isolation. Contradictory reachability blocks promotion. |
 | P0-3 | Tested | The reopened controller recovers from the newest of three eligible checkpoints before a fourth capture. |
-| P0-4 | Tested | Capture failure preserves the report and eligible point across restart. A known pending point is retried by ID. Unconfirmed evidence keeps the original machine out of cleanup. |
-| P1-1 | Partial | Route and lost-create replies have tests. Fail individual disk copies, waits and creates, then reconcile ownership. |
+| P0-4 | Tested | Capture failure preserves the report and eligible point across restart. A known pending point is retried by ID up to a persisted deadline. A returning retained writer is stopped without deleting disks. Unconfirmed evidence keeps the original machine out of cleanup. |
+| P1-1 | Partial | The simulator covers a delayed orphan copy, rejected create, delayed visibility after a lost create reply, retry exhaustion and a lost route reply. Multi-disk and live provider failure trials remain open. |
 | P1-2 | Partial | The engine checks three healthy ticks and a second internal failover. Exercise a second real webhook and a repeated live crash. |
 | P1-3 | Partial | Initial discovery checks count, placement and route. Test stale labels, forensic copies and multiple workloads. |
 | P1-4 | Partial | The adapter limits each CLI command to 90 seconds. Test hung processes and ambiguous external completion. |
