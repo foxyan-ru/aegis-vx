@@ -2,6 +2,8 @@
 
 Use this guide only for disposable Linux hosts. To exercise the controller without a hypervisor use [the local lab](LAB.md). This procedure uses no cloud-specific APIs or accounts. You can test application failure with the worker still alive. Automatic recovery after an entire worker disappears requires a working fencer for that infrastructure.
 
+For the original two-worker EC2 configuration, start with the [AWS guide](AWS.md). It supplies the S3 and fencing settings for the shared steps below.
+
 ## Host checks
 
 The [upstream requirements](https://github.com/boxd-sh/virtax/tree/defc4b89c7bf02fb8206424f1e828d8444fabe9f#readme) specify KVM, a worker kernel of at least 6.17 and compatible headers for the Virtax module. Check the [installation guide](https://docs.virtax.dev/setup/install/servers.md) for the exact release you pin. Use matching x86-64 workers for the packaged images.

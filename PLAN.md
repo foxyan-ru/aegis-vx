@@ -51,6 +51,7 @@ These cases describe the required tests. The [evidence table](VALIDATION.md) tra
 - [Docker, native Linux or a VPS](deploy/LAB.md) for automated checks without infrastructure.
 - [One KVM host](deploy/VIRTAX.md#one-host) for guest integration and same-host application recovery.
 - [Two KVM workers](deploy/VIRTAX.md#two-workers) for genuine cross-worker restoration on shared storage.
+- [AWS EC2 and S3](deploy/AWS.md) for the two-worker configuration used in the [reported AWS trials](VALIDATION.md#aws-lab-results), including the EC2 fence and controlled rejoin.
 
 A dead-worker trial additionally requires an infrastructure fencer. The current controller only implements external fencing for EC2. On other providers keep both workers online and limit fault tests to application recovery after confirmed source stop.
 
