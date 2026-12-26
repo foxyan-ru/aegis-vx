@@ -1072,6 +1072,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delayed_worker_death_blocks_start_until_fenced() {
+        let h = harness();
+        h.guard.tick().await.unwrap();
+        h.prober.fail("mch_old");
+        h.cluster.stop_failure(true);
+        for consecutive in 1..HANG_PROBE_THRESHOLD {
+            assert_eq!(
+                h.guard.tick().await.unwrap(),
+                TickOutcome::ProbeFailed { consecutive }
+            );
+        }
+        for _ in 0..2 {
+            assert!(h
+                .guard
+                .tick()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("unconfirmed stop"));
+            assert!(h.cluster.starts().is_empty());
+            assert!(h.cluster.routes().is_empty());
+            assert!(h.fencer.workers.lock().unwrap().is_empty());
+        }
+        h.cluster.kill_node("worker-0");
+        let TickOutcome::Failover(outcome) = h.guard.tick().await.unwrap() else {
+            panic!("expected a failover")
+        };
+        assert_eq!(replaced(outcome).signal, Signal::DeadWorker);
+        assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0"]);
+        assert_eq!(h.cluster.starts().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restart_restores_newest_of_three_before_next_capture() {
+        let h = harness();
+        let dir = tempdir("three");
+        let guard = reopen(&h, &dir).unwrap();
+        for _ in 0..3 {
+            guard.tick().await.unwrap();
+        }
+        drop(guard);
+        h.prober.fail("mch_old");
+        h.cluster.kill_node("worker-0");
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {
+            panic!("expected a failover")
+        };
+        let r = replaced(outcome);
+        assert_eq!(r.point, "pnt-3");
+        assert!(!r.disk_only);
+        assert_eq!(h.cluster.captures().len(), 3);
+        assert_eq!(h.cluster.starts().len(), 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn crash_report() -> crate::protocol::CrashReport {
+        crate::protocol::CrashReport {
+            machine_id: "mch_old".into(),
+            signal: 6,
+            pid: 12,
+            exe: "counter".into(),
+            timestamp_unix: 1,
+            events: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_capture_refuses_crash_without_isolating_source() {
+        let h = harness();
+        let dir = tempdir("capture");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_capture();
+        let err = guard.accept_crash(&crash_report()).await.unwrap_err();
+        assert!(err.to_string().contains("injected capture failure"));
+        assert_eq!(h.cluster.stops(), 0);
+        assert!(h.cluster.starts().is_empty());
+        assert!(h.cluster.routes().is_empty());
+        assert!(h.cluster.removed_points().is_empty());
+        // An immediate error alone does not establish durable preservation.
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_crash_wait_retries_same_point_after_restart() {
+        let h = harness();
+        let dir = tempdir("wait");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        let report = crash_report();
+        assert!(guard
+            .accept_crash(&report)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("injected readiness failure"));
+        let saved: crate::protocol::CrashReport =
+            serde_json::from_slice(&std::fs::read(dir.join("incident-pnt-2.json")).unwrap())
+                .unwrap();
+        assert_eq!(report, saved);
+        assert_eq!(h.cluster.stops(), 0);
+        assert!(h.cluster.starts().is_empty());
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.tick().await.is_err());
+        assert_eq!(h.cluster.stops(), 0);
+        assert!(h.cluster.starts().is_empty());
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {
+            panic!("expected a failover")
+        };
+        assert_eq!(replaced(outcome).point, "pnt-1");
+        assert_eq!(h.cluster.captures().len(), 2);
+        assert_eq!(
+            guard.state.lock().await.last_forensic.as_deref(),
+            Some("pnt-2")
+        );
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn restart_after_lost_route_reply_reuses_candidate() {
         let h = harness();
         let dir = tempdir("route");
