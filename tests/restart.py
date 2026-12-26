@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
 """Restart guardiand against an isolated, file-backed vx simulator."""
 import json
-import os
 from pathlib import Path
-import shutil
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import socket
-import subprocess
 import sys
-import tempfile
-import threading
 import time
-import urllib.error
-import urllib.request
 
 
 def simulate(root, args):
@@ -146,6 +137,16 @@ def wait_for(child, condition):
 def run(root, binary, degraded=False, prompt=False, retry=False, delayed=False):
     if delayed:
         (root / "delayed").touch()
+    # Each vx invocation starts a new interpreter. Load the HTTP harness only once.
+    import os
+    import shutil
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import socket
+    import subprocess
+    import threading
+    import urllib.error
+    import urllib.request
+
     if prompt:
         (root / "slow").touch()
     if retry:
@@ -271,6 +272,8 @@ if __name__ == "__main__":
         if result is not None:
             print(json.dumps(result))
     else:
+        import tempfile
+
         for case in ({"prompt": True}, {"degraded": True}, {"retry": True}, {"delayed": True}):
             with tempfile.TemporaryDirectory() as folder:
                 run(Path(folder), sys.argv[1] if len(sys.argv) > 1 else "target/debug/guardiand",
