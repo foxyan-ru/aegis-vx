@@ -11,9 +11,13 @@
 | [Engine tests](crates/aegis-core/src/engine.rs) | Fake cluster, direct probe decisions, failed fencing, source stop barrier, lost create and route replies | These cases do not measure provider behavior or recovery speed. |
 | [Release workflow](.github/workflows/ci.yml) | Linux binaries, two OCI images, version smoke checks and checksums | Packaging does not establish which binaries ran in a live trial. |
 
-## Known failure under simulation
+## Capture failure regression
 
-When forensic capture failed, the controller returned HTTP 503 before recording an incident. In a fault-injection variant of the restart fixture, a guest was modeled as coming back healthy with a zero counter. Three subsequent captures with zero bounds displaced the previous checkpoint at 37. This exposes a retention risk in the current engine. Pause automated fault trials until the controller protects the last known-good point through a failed capture and restart.
+Previously, a failed forensic capture returned HTTP 503 while the guard remained in Monitor. Three healthy-looking captures at zero could displace the checkpoint at 37.
+
+The [process regression](tests/restart.py) runs the real controller with a simulated Virtax CLI. It rejects forensic capture, resets the source to zero, checks for HTTP 503 and the saved report, restarts the process and refuses three source stops. The only bounds remain `[37,37]`. Once isolation succeeds the controller restores from `pnt_1`, reconciles a lost route reply across another restart and keeps the old source out of automatic cleanup. The simulated guest supplies the restored value. This test exercises selection and ordering.
+
+The [engine tests](crates/aegis-core/src/engine.rs) also cover interrupted capture, a pending point during worker death, periodic capture failure followed by state regression and v1 journal upgrade. Live confirmation on the new revision remains pending.
 
 ## AWS lab results
 
@@ -40,7 +44,7 @@ A **separate recorded crash trial** on 26 December 2026 showed signal 6, four in
 - **Worker stop.** The operator requested `POST /fence/{worker}`. The [EC2 adapter](crates/aegis-core/src/fence.rs) called `StopInstances` and checked for `stopped`. The controller reported `DeadWorker`, recorded a fenced worker and promoted on the survivor with the expected counter. This exercised an operator-initiated stop. Detection of an unannounced outage or network partition remains open.
 - **Rejoin.** The operator started the stopped instance in the EC2 console. The worker returned to `alive`, the stale machine was retired and the cleanup queue emptied. The operator observed one writer after rejoin.
 
-The report contains no counts of uncertain in-flight requests or ten-trial timing distributions. The observed counter values cannot guarantee zero data loss or uninterrupted service. The [simulated capture failure](#known-failure-under-simulation) still blocks automated fault trials.
+The report contains no counts of uncertain in-flight requests or ten-trial timing distributions. The observed counter values cannot guarantee zero data loss or uninterrupted service. These historical runs predate the [retention fix](#capture-failure-regression).
 
 ## Regression coverage
 
@@ -49,15 +53,15 @@ IDs refer to [the regression matrix](PLAN.md#4-recovery-regression-matrix). The 
 | ID | Coverage | Evidence and remaining work |
 | --- | --- | --- |
 | P0-1 | Tested | Direct readiness rejects a 503 from the candidate while ingress returns 200. The inverse case also passes. |
-| P0-2 | Partial | A delayed worker death with an unconfirmed stop blocks replacement until fencing succeeds. Exercise worker death while the forensic point is still pending. |
+| P0-2 | Tested | Delayed death and death during pending evidence both require isolation. Contradictory reachability blocks promotion. |
 | P0-3 | Tested | The reopened controller recovers from the newest of three eligible checkpoints before a fourth capture. |
-| P0-4 | Open | Separate tests cover immediate capture rejection and retrying the same pending point after restart. Durable retention after a failed capture remains unresolved. |
+| P0-4 | Tested | Capture failure preserves the report and eligible point across restart. A known pending point is retried by ID. Unconfirmed evidence keeps the original machine out of cleanup. |
 | P1-1 | Partial | Route and lost-create replies have tests. Fail individual disk copies, waits and creates, then reconcile ownership. |
 | P1-2 | Partial | The engine checks three healthy ticks and a second internal failover. Exercise a second real webhook and a repeated live crash. |
 | P1-3 | Partial | Initial discovery checks count, placement and route. Test stale labels, forensic copies and multiple workloads. |
 | P1-4 | Partial | The adapter limits each CLI command to 90 seconds. Test hung processes and ambiguous external completion. |
 
-Before further automated fault injection, close the P0 cases. Keep the lab isolated and compare the actual route, direct guest state, eligible point, source isolation and outstanding cleanup independently.
+Run the P0 suite against the exact deployment revision before [supervised live trials](deploy/LIVE_TESTS.md). Keep the lab isolated and compare the actual route, direct guest state, eligible point, source isolation and outstanding cleanup independently.
 
 ## Evidence to publish next
 

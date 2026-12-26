@@ -20,7 +20,7 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,siz
 
 The container runs without root. The simulator writes a temporary executable named `vx` and an isolated journal in the disposable tmpfs. The script launches all processes on loopback and exits after both checks. Repeat the run command to start clean. Remove the image afterward with `docker image rm aegis-vx:lab` if no longer needed.
 
-**Success** requires both recorder and restart assertions and exit code zero. Look for sampled increments 16 and 32 in the test logic, then the restore audit at 37, exactly one copy, one candidate and one route change. The fixture generates a route error before a restart. Any traceback, timeout or nonzero exit needs investigation. No actual guest, kernel event, provider stop or storage copy occurs.
+**Success** requires both recorder and restart assertions and exit code zero. Look for sampled increments 16 and 32 in the test logic, then the restore audit at 37, exactly one copy, one candidate and one route change. The fixture generates a route error before a restart. Its second scenario also injects a failed forensic capture and unconfirmed stops. Look for `PASS — preserved 37 across failed capture, source reset and restarts`. Any traceback, timeout or nonzero exit needs investigation. No actual guest, kernel event, provider stop or storage copy occurs.
 
 **Troubleshooting**
 

@@ -157,6 +157,9 @@ impl Prober for TunnelProber {
         )
     }
     async fn counter(&self, machine: &str) -> Result<u64> {
+        self.state_value(machine, "counter").await
+    }
+    async fn state_value(&self, machine: &str, key: &str) -> Result<u64> {
         tokio::time::timeout(self.ingress.timeout, async {
             let mut child = self.tunnel(machine, "/state").await?;
             let mut data = Vec::new();
@@ -176,10 +179,12 @@ impl Prober for TunnelProber {
                 "state endpoint unhealthy"
             );
             let value: serde_json::Value = serde_json::from_str(body)?;
-            value["counter"].as_u64().context("invalid demo counter")
+            value[key]
+                .as_u64()
+                .context("missing or invalid unsigned state value")
         })
         .await
-        .context("counter probe timed out")?
+        .context("state probe timed out")?
     }
     async fn public(&self) -> bool {
         self.ingress.public().await
@@ -310,6 +315,19 @@ printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
         assert!(p.probe("mch_new").await);
         assert!(!p.probe("mch_old").await);
         assert!(!p.public().await);
+        std::fs::write(
+            &path,
+            r#"#!/bin/sh
+read -r request
+[ "$request" = "GET /state HTTP/1.1$(printf '\r')" ] || exit 1
+printf 'HTTP/1.1 200 OK\r\n\r\n{"revision":37,"counter":0,"bad":-1}'
+"#,
+        )
+        .unwrap();
+        assert_eq!(p.state_value("mch_new", "revision").await.unwrap(), 37);
+        assert_eq!(p.counter("mch_new").await.unwrap(), 0);
+        assert!(p.state_value("mch_new", "bad").await.is_err());
+        assert!(p.state_value("mch_new", "missing").await.is_err());
         let healthy_route = TunnelProber {
             ingress: HttpProber::new(listener_responding("200 OK").await).unwrap(),
             ..p

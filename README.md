@@ -4,7 +4,7 @@ A Rust controller that restores a [Virtax](https://virtax.dev) microVM from a ch
 
 **Tested on AWS EC2 with Virtax 0.1.21.** In one live crash trial, the replacement on the other worker restored the in-memory counter to **42**. The next increment through the same public port returned **43**. See the [seven reported results](#aws-test-results) and the [EC2 and S3 setup](deploy/AWS.md).
 
-**Experimental.** One controller manages one workload and one TCP port. The default lab runs inside an isolated container. A live controller can stop machines and delete their disks. A [known capture failure](VALIDATION.md#known-failure-under-simulation) can cause the controller to prune the last good checkpoint.
+**Experimental.** One controller manages one workload and one TCP port. The default lab runs inside an isolated container. A live controller can stop machines and delete their disks. If forensic capture fails, the controller [preserves the last good checkpoint](VALIDATION.md#capture-failure-regression) and holds the original machine for operator review. See the [journal upgrade notes](DESIGN.md#journal-upgrade) before deployment.
 
 ## Try it with Docker
 
@@ -18,7 +18,7 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,siz
 1. The [recorder test](tests/recorder.py) launches the real counter and guest agent, issues 32 increments and checks that sampled events reached the recorder.
 2. The [restart test](tests/restart.py) runs the real controller against a simulated Virtax CLI. The simulator applies a route change and deliberately loses the reply. The controller restarts with the same journal and reads back the route before retiring the old machine.
 
-Expect a route error during the second test, then `PASS — one copy, one candidate, one route change, verified before retirement` and a zero exit code. The simulator supplies the counter value. Real memory restoration requires Virtax.
+Expect a route error during the second test, then `PASS — one copy, one candidate, one route change, verified before retirement` and a zero exit code. The second restart scenario injects a failed forensic capture, a reset to zero and three unsuccessful source stops. Expect `PASS — preserved 37 across failed capture, source reset and restarts`. The simulator supplies the counter value. Real memory restoration requires Virtax.
 
 [Local Linux and VPS instructions](deploy/LAB.md) · [Real Virtax lab](deploy/VIRTAX.md) · [AWS lab](deploy/AWS.md) · [Evidence and open tests](VALIDATION.md) · [Recovery design](DESIGN.md)
 
@@ -41,6 +41,10 @@ client ──▶ same ingress port ──┬─▶ original VM       (before)
 
 The [application recorder](bpf/flight-recorder/README.md) samples loopback UDP events into a 5,000-event ring. The default filter is Rust. The optional bpftime backend runs a fixed eBPF filter in userspace. Kernel tracing and OOM attribution remain future work.
 
+## Verify application state
+
+For an application that exposes `{"revision":37}` at `GET /state`, set `ha.state_key=revision` on a fresh protected workload. Use a top-level unsigned 64-bit integer that never decreases during normal operation. The controller reads it over the guest tunnel, rejects regressions during monitoring and requires a restored value within the checkpoint's bounds. A missing or invalid field blocks validation. Disk-only recovery is disabled. The demo's `ha.counter=true` selects `counter`. Choose one label. A single field cannot establish database consistency.
+
 ## AWS test results
 
 The live lab used one control and ingress host, two EC2 workers and a shared S3 pool. Clients used the same HTTP endpoint on port `30080` before and after recovery. The original report covers one or two runs per scenario.
@@ -55,7 +59,7 @@ The live lab used one control and ingress host, two EC2 workers and a shared S3 
 | Controlled rejoin | PASS | The returning worker became healthy. The stale guest was retired, cleanup finished and one writer remained. |
 | Cross-worker placement | PASS | With faults on alternating workers, each crash or hang promoted a replacement on the other worker. |
 
-The [AWS trial report](VALIDATION.md#aws-lab-results) documents the fault methods, counter readings and evidence limits. The worker stop used the controller's fence endpoint. Independent partition detection and recovery-time distributions remain untested.
+The [AWS trial report](VALIDATION.md#aws-lab-results) documents the fault methods, counter readings and evidence limits. The worker stop used the controller's fence endpoint. Independent partition detection and recovery-time distributions remain untested. The [live benchmark guide](deploy/LIVE_TESTS.md) covers repeatable measurements, an external EC2 stop and redacted per-trial evidence.
 
 ## Limitations
 

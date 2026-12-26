@@ -115,7 +115,7 @@ unset AEGIS_ADMIN_TOKEN
 ./target/release/guardiand --config "$HOME/aegis.toml" --state-dir "$HOME/.aegis-lab" --bind "$PRIVATE_BIND"
 ```
 
-Run one controller. Reuse the same private state directory and configuration on restart. A successful `/health` checks the HTTP listener only. Verify `state.json`, machine placement and the actual route. Wait for three healthy ready points with the paused counter before testing recovery. Observe the [open P0 gates](../VALIDATION.md) before injecting faults.
+Run one controller. Reuse the same private state directory and configuration on restart. A successful `/health` checks the HTTP listener only. Verify `state.json`, machine placement and the actual route. Wait for three healthy ready points with the paused counter before testing recovery. Check the [P0 test results](../VALIDATION.md) for the exact revision before injecting faults.
 
 ## Cleanup
 

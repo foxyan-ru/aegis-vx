@@ -22,6 +22,11 @@ pub trait Prober: Send + Sync {
     async fn counter(&self, _machine: &str) -> Result<u64> {
         bail!("counter probe unavailable")
     }
+    /// An unsigned, monotonically increasing application value from GET /state.
+    async fn state_value(&self, machine: &str, key: &str) -> Result<u64> {
+        anyhow::ensure!(key == "counter", "unsupported state key");
+        self.counter(machine).await
+    }
     async fn ready(&self, machine: &str) -> bool {
         self.probe(machine).await
     }
@@ -106,7 +111,15 @@ struct Incident {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Phase {
     Monitor,
-    Evidence { signal: Signal, point: String },
+    // Without a returned ID a retry could duplicate a completed remote capture.
+    Capturing {
+        signal: Signal,
+        report: Option<Box<crate::protocol::CrashReport>>,
+    },
+    Evidence {
+        signal: Signal,
+        point: String,
+    },
     Isolate(Signal),
     Restore(Signal),
     Starting(StartRequest, Signal),
@@ -129,15 +142,29 @@ struct GuardState {
     #[serde(default)]
     counters: BTreeMap<PointId, (u64, u64)>,
     last_forensic: Option<String>,
+    /// Source -> unconfirmed forensic point, if known. Never auto-retire these sources.
+    #[serde(default)]
+    retained_sources: BTreeMap<MachineId, Option<PointId>>,
+    #[serde(default)]
+    last_promotion: Option<FailoverReport>,
+    // Lower bound for the current generation. A verified restore can move it back.
+    #[serde(default)]
+    state_floor: Option<u64>,
     transitions: std::collections::VecDeque<(u64, String)>,
 }
 
 impl GuardState {
-    fn counter_required(&self) -> bool {
-        self.spec
-            .labels
-            .get("ha.counter")
-            .is_some_and(|v| v == "true")
+    fn state_key(&self) -> Result<Option<&str>> {
+        let labels = &self.spec.labels;
+        let demo = labels.get("ha.counter").is_some_and(|v| v == "true");
+        if let Some(key) = labels.get("ha.state_key") {
+            anyhow::ensure!(
+                !demo && !key.trim().is_empty(),
+                "choose one nonempty state key"
+            );
+            return Ok(Some(key));
+        }
+        Ok(demo.then_some("counter"))
     }
 }
 pub struct MachineGuard {
@@ -156,7 +183,7 @@ impl MachineGuard {
         prober: Arc<dyn Prober>,
     ) -> Self {
         let state = GuardState {
-            version: 1,
+            version: 2,
             history: PointHistory::new(),
             current_machine: spec.machine.clone(),
             current_worker: spec.worker.clone(),
@@ -168,6 +195,9 @@ impl MachineGuard {
             cleanup: BTreeSet::new(),
             counters: BTreeMap::new(),
             last_forensic: None,
+            retained_sources: BTreeMap::new(),
+            last_promotion: None,
+            state_floor: None,
             transitions: Default::default(),
         };
         Self {
@@ -188,11 +218,24 @@ impl MachineGuard {
         let journal = Journal::open(dir)?;
         let state = self.state.get_mut();
         anyhow::ensure!(state.spec.routes.len() == 1, "exactly one route required");
-        if let Some(saved) = journal.read::<GuardState>()? {
+        state.state_key()?;
+        if let Some(mut saved) = journal.read::<GuardState>()? {
             anyhow::ensure!(
-                saved.version == 1 && saved.spec == state.spec,
+                matches!(saved.version, 1 | 2) && saved.spec == state.spec,
                 "journal or workload configuration mismatch"
             );
+            // A v1 controller must not silently ignore the new retention policy.
+            if saved.version == 1 {
+                if matches!(saved.phase, Phase::Monitor) && saved.incident.is_none() {
+                    saved.state_floor = saved
+                        .history
+                        .newest_healthy(saved.history.current_seq())
+                        .and_then(|p| saved.counters.get(&p.id))
+                        .map(|&(_, max)| max);
+                }
+                saved.version = 2;
+                journal.write("state.json", &saved)?;
+            }
             *state = saved;
         } else {
             journal.write("state.json", state)?;
@@ -271,12 +314,26 @@ impl MachineGuard {
             return self.resume(&mut s).await.map(TickOutcome::Failover);
         }
         s.consecutive_failures = 0;
-        let before = if s.counter_required() {
-            Some(self.prober.counter(&current).await?)
+        let before = if let Some(key) = s.state_key()? {
+            let value = self.prober.state_value(&current, key).await?;
+            anyhow::ensure!(
+                s.state_floor.is_none_or(|floor| value >= floor),
+                "application state regressed, preserving previous checkpoints"
+            );
+            Some(value)
         } else {
             None
         };
-        let point = self.cluster.capture(&current).await?;
+        let point = match self.cluster.capture(&current).await {
+            Ok(point) => point,
+            Err(err) => {
+                if let Some(i) = &mut s.incident {
+                    i.stable = 0;
+                }
+                self.save(&mut s, "periodic capture failed")?;
+                return Err(err);
+            }
+        };
         if let Err(err) = self.cluster.wait_ready(&point).await {
             if let Some(i) = &mut s.incident {
                 i.stable = 0;
@@ -286,9 +343,10 @@ impl MachineGuard {
             return Err(err);
         }
         let mut healthy = self.prober.probe(&current).await;
-        if let Some(min) = before {
-            match self.prober.counter(&current).await {
+        if let (Some(min), Some(key)) = (before, s.state_key()?) {
+            match self.prober.state_value(&current, key).await {
                 Ok(max) if min <= max && healthy => {
+                    s.state_floor = Some(max);
                     s.counters.insert(point.clone(), (min, max));
                 }
                 _ => healthy = false,
@@ -338,7 +396,19 @@ impl MachineGuard {
         signal: Signal,
         report: Option<&crate::protocol::CrashReport>,
     ) -> Result<()> {
-        let point = self.cluster.capture(&s.current_machine).await?;
+        s.last_forensic = None;
+        s.phase = Phase::Capturing {
+            signal,
+            report: report.cloned().map(Box::new),
+        };
+        self.save(s, "forensic capture requested")?;
+        let point = match self.cluster.capture(&s.current_machine).await {
+            Ok(point) => point,
+            Err(err) => {
+                self.degrade_evidence(s)?;
+                return Err(err);
+            }
+        };
         if let (Some(j), Some(report)) = (&self.journal, report) {
             anyhow::ensure!(
                 point
@@ -351,6 +421,28 @@ impl MachineGuard {
         s.phase = Phase::Evidence { signal, point };
         self.save(s, "evidence captured")?;
         self.finish_evidence(s).await
+    }
+
+    // Preserve the report and original machine even if the capture request never
+    // returned an ID. Isolation and restore still run through their normal barriers.
+    fn degrade_evidence(&self, s: &mut GuardState) -> Result<()> {
+        let (signal, point) = match &s.phase {
+            Phase::Capturing { signal, report } => {
+                if let (Some(j), Some(report)) = (&self.journal, report) {
+                    j.write(
+                        &format!("incident-degraded-{}.json", s.next_replacement),
+                        report,
+                    )?;
+                }
+                (*signal, None)
+            }
+            Phase::Evidence { signal, point } => (*signal, Some(point.clone())),
+            _ => bail!("no pending forensic capture"),
+        };
+        tracing::warn!(machine=%s.current_machine, ?point, "forensic capture unconfirmed, retaining source");
+        s.retained_sources.insert(s.current_machine.clone(), point);
+        s.phase = Phase::Isolate(signal);
+        self.save(s, "forensic capture unconfirmed, source retained")
     }
 
     async fn finish_evidence(&self, s: &mut GuardState) -> Result<()> {
@@ -403,8 +495,16 @@ impl MachineGuard {
         loop {
             match s.phase.clone() {
                 Phase::Monitor => return Ok(FailoverOutcome::Skipped),
-                Phase::Evidence { .. } => self.finish_evidence(s).await?,
-                Phase::Isolate(mut signal) => {
+                Phase::Capturing { .. } => self.degrade_evidence(s)?,
+                Phase::Evidence { .. } => {
+                    if self.cluster.dead_nodes().await?.contains(&source) {
+                        self.degrade_evidence(s)?;
+                    } else {
+                        self.finish_evidence(s).await?;
+                    }
+                }
+                Phase::Isolate(original) => {
+                    let mut signal = original;
                     self.confirm_route(s, &old).await?;
                     let dead = self.cluster.dead_nodes().await?.contains(&source);
                     if dead {
@@ -413,6 +513,11 @@ impl MachineGuard {
                     if signal == Signal::DeadWorker
                         && (!dead || self.prober.probe(&old).await || self.prober.public().await)
                     {
+                        // A conflicting node observation cannot clear a guest incident.
+                        anyhow::ensure!(
+                            original == Signal::DeadWorker,
+                            "unconfirmed worker loss during guest incident"
+                        );
                         s.phase = Phase::Monitor;
                         self.save(s, "contradictory failure signal")?;
                         return Ok(FailoverOutcome::Skipped);
@@ -471,7 +576,7 @@ impl MachineGuard {
                         }
                     }
                     let worker = worker.context("no healthy worker")?;
-                    let counter_required = s.counter_required();
+                    let state_required = s.state_key()?.is_some();
                     let i = s.incident.as_mut().context("missing incident")?;
                     let candidates = s.history.candidates(i.trouble_seq);
                     let latest = candidates.first().context("no healthy point")?;
@@ -482,8 +587,8 @@ impl MachineGuard {
                         "retry budget exhausted"
                     );
                     anyhow::ensure!(
-                        memory || !counter_required,
-                        "refusing cold boot with required RAM counter"
+                        memory || !state_required,
+                        "refusing cold boot with required application state"
                     );
                     i.used_disk = !memory;
                     let point = if memory {
@@ -538,14 +643,18 @@ impl MachineGuard {
                     self.confirm_route(s, &old).await?;
                     self.cluster.confirm_placement(&id, &req.worker).await?;
                     let ready = self.prober.ready(&id).await;
-                    let valid = if ready && s.counter_required() {
+                    let valid = if let (true, Some(key)) = (ready, s.state_key()?) {
                         let (min, max) = *s
                             .counters
                             .get(&req.point)
                             .context("missing checkpoint counter bounds")?;
-                        let restored = self.prober.counter(&id).await?;
-                        tracing::info!(min,max,restored,point=%req.point,"restore counter audit");
-                        (min..=max).contains(&restored)
+                        let restored = self.prober.state_value(&id, key).await?;
+                        tracing::info!(min,max,restored,point=%req.point,machine=%id,key,"restore state audit");
+                        let valid = (min..=max).contains(&restored);
+                        if valid {
+                            s.state_floor = Some(restored);
+                        }
+                        valid
                     } else {
                         ready
                     };
@@ -595,7 +704,10 @@ impl MachineGuard {
                     s.current_machine = id;
                     s.current_worker = Some(req.worker);
                     s.consecutive_failures = 0;
-                    s.cleanup.insert(old.clone());
+                    s.last_promotion = Some(report.clone());
+                    if !s.retained_sources.contains_key(&old) {
+                        s.cleanup.insert(old.clone());
+                    }
                     s.phase = Phase::Monitor;
                     self.save(s, "promotion verified")?;
                     self.cleanup(s).await;
@@ -1140,7 +1252,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_capture_refuses_crash_without_isolating_source() {
+    async fn failed_capture_preserves_report_and_point_across_restarts() {
         let h = harness();
         let dir = tempdir("capture");
         let guard = reopen(&h, &dir).unwrap();
@@ -1152,7 +1264,137 @@ mod tests {
         assert!(h.cluster.starts().is_empty());
         assert!(h.cluster.routes().is_empty());
         assert!(h.cluster.removed_points().is_empty());
-        // An immediate error alone does not establish durable preservation.
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        let saved: crate::protocol::CrashReport =
+            serde_json::from_slice(&std::fs::read(dir.join("incident-degraded-1.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved, crash_report());
+        drop(guard);
+        h.cluster.stop_failure(true);
+        let guard = reopen(&h, &dir).unwrap();
+        for _ in 0..4 {
+            assert!(guard.tick().await.is_err());
+            assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+            assert!(h.cluster.removed_points().is_empty());
+            assert!(h.cluster.starts().is_empty());
+        }
+        drop(guard);
+        h.cluster.stop_failure(false);
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(outcome) = guard.tick().await.unwrap() else {
+            panic!("expected degraded recovery")
+        };
+        let result = replaced(outcome);
+        assert_eq!(result.point, "pnt-1");
+        assert!(!result.disk_only);
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        let state = guard.state.lock().await;
+        assert_eq!(state.last_promotion.as_ref(), Some(&result));
+        assert_eq!(state.retained_sources.get("mch_old"), Some(&None));
+        assert!(state.cleanup.is_empty());
+        assert!(state.last_forensic.is_none());
+        drop(state);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn upgrade_keeps_v1_checkpoint_bounds() {
+        let h = harness();
+        let dir = tempdir("upgrade");
+        let mut protected = spec();
+        protected.labels.insert("ha.counter".into(), "true".into());
+        let open = || {
+            MachineGuard::new(
+                protected.clone(),
+                h.cluster.clone(),
+                h.fencer.clone(),
+                h.prober.clone(),
+            )
+            .durable(&dir)
+            .unwrap()
+        };
+        let guard = open();
+        guard.tick().await.unwrap();
+        drop(guard);
+        let file = dir.join("state.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json["version"] = 1.into();
+        for key in ["state_floor", "retained_sources", "last_promotion"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let guard = open();
+        assert_eq!(guard.state.lock().await.state_floor, Some(37));
+        assert!(guard.state.lock().await.retained_sources.is_empty());
+        drop(guard);
+        let upgraded: GuardState = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(upgraded.version, 2);
+        assert_eq!(upgraded.counters["pnt-1"], (37, 37));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn interrupted_capture_is_not_reissued_after_restart() {
+        let h = harness();
+        let dir = tempdir("interrupted");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        {
+            let mut state = guard.state.lock().await;
+            state.phase = Phase::Capturing {
+                signal: Signal::Crash,
+                report: Some(Box::new(crash_report())),
+            };
+            guard
+                .save(&mut state, "forensic capture requested")
+                .unwrap();
+        }
+        drop(guard);
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(result) = guard.tick().await.unwrap() else {
+            panic!("expected recovery")
+        };
+        assert_eq!(replaced(result).point, "pnt-1");
+        assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+        assert!(dir.join("incident-degraded-1.json").is_file());
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn worker_dies_with_forensic_point_pending() {
+        let h = harness();
+        let dir = tempdir("dead-pending");
+        let guard = reopen(&h, &dir).unwrap();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_wait();
+        assert!(guard.accept_crash(&crash_report()).await.is_err());
+        drop(guard);
+        h.cluster.kill_node("worker-0");
+        let guard = reopen(&h, &dir).unwrap();
+        // A reachable source contradicts the worker view. Keep the incident pinned.
+        assert!(guard.tick().await.is_err());
+        assert!(h.cluster.starts().is_empty());
+        assert!(h.fencer.workers.lock().unwrap().is_empty());
+        drop(guard);
+        h.prober.fail("mch_old");
+        let guard = reopen(&h, &dir).unwrap();
+        let TickOutcome::Failover(result) = guard.tick().await.unwrap() else {
+            panic!("expected fenced recovery")
+        };
+        let r = replaced(result);
+        assert_eq!(r.point, "pnt-1");
+        assert_eq!(r.signal, Signal::DeadWorker);
+        assert_eq!(*h.fencer.workers.lock().unwrap(), vec!["worker-0"]);
+        assert_eq!(
+            guard.state.lock().await.retained_sources["mch_old"].as_deref(),
+            Some("pnt-2")
+        );
+        assert!(dir.join("incident-pnt-2.json").is_file());
+        assert!(h.cluster.removed_points().is_empty());
         drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1281,6 +1523,66 @@ mod tests {
         let report = replaced(guard.failover(Signal::Crash).await.unwrap());
         assert_eq!(report.point, "pnt-6");
         assert_eq!(report.attempts, 1);
+        drop(guard);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn custom_state_key_blocks_rollback_even_after_periodic_failure_and_restart() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        struct Revision(AtomicU64);
+        #[async_trait]
+        impl Prober for Revision {
+            async fn probe(&self, _: &str) -> bool {
+                true
+            }
+            async fn public(&self) -> bool {
+                true
+            }
+            async fn state_value(&self, _: &str, key: &str) -> Result<u64> {
+                assert_eq!(key, "revision");
+                Ok(self.0.load(Ordering::Relaxed))
+            }
+        }
+        let h = harness();
+        let dir = tempdir("revision");
+        let mut protected = spec();
+        protected
+            .labels
+            .insert("ha.state_key".into(), "revision".into());
+        let probe = Arc::new(Revision(AtomicU64::new(37)));
+        let open = || {
+            MachineGuard::new(
+                protected.clone(),
+                h.cluster.clone(),
+                h.fencer.clone(),
+                probe.clone(),
+            )
+            .durable(&dir)
+            .unwrap()
+        };
+        let guard = open();
+        guard.tick().await.unwrap();
+        h.cluster.fail_next_capture();
+        assert!(guard.tick().await.is_err());
+        drop(guard);
+        probe.0.store(0, Ordering::Relaxed);
+        let guard = open();
+        for _ in 0..4 {
+            assert!(guard
+                .tick()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("regressed"));
+        }
+        assert_eq!(h.cluster.captures(), vec!["pnt-1"]);
+        assert!(h.cluster.removed_points().is_empty());
+        probe.0.store(37, Ordering::Relaxed);
+        assert_eq!(
+            replaced(guard.failover(Signal::Crash).await.unwrap()).point,
+            "pnt-1"
+        );
         drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }

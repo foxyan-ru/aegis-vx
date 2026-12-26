@@ -58,7 +58,7 @@ The optional operator endpoint uses a separate `AEGIS_ADMIN_TOKEN` supplied priv
 
 ## 6. Rejoin and cleanup
 
-Keep automated fault injection paused while the [P0 regressions](../VALIDATION.md#regression-coverage) remain open. The [historical worker trial](../VALIDATION.md#other-observations) began with an authenticated operator fence request. For any future rejoin, verify the source is stopped, the survivor owns the route and the old guest cannot resume writing. If isolation is uncertain, keep the worker stopped.
+Before any [live trial](LIVE_TESTS.md), verify the [P0 regressions](../VALIDATION.md#regression-coverage) on the deployed revision. The [historical worker trial](../VALIDATION.md#other-observations) began with an authenticated operator fence request. For any future rejoin, verify the source is stopped, the survivor owns the route and the old guest cannot resume writing. If isolation is uncertain, keep the worker stopped.
 
 Bring a fenced worker back under operator control in the EC2 console with the stale workload isolated. Confirm the worker returns to `alive`, the stale guest is retired, the cleanup queue drains and exactly one writer remains. Recheck public IPs after a stop and start.
 

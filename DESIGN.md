@@ -11,7 +11,8 @@ We reviewed Virtax at [defc4b8](https://github.com/boxd-sh/virtax/tree/defc4b89c
 | Interruption | Restart behavior |
 | --- | --- |
 | Ready checkpoints exist | Load selection history before discovery can adopt another machine |
-| Captured forensic point is waiting | Wait for the same point before isolation |
+| Forensic capture failed or returned no ID before restart | Preserve the crash report privately, skip new captures and use normal isolation before restoring a healthy point |
+| Captured forensic point is waiting | Retry the same point. On worker death record its ID and require fencing before restoration |
 | Stop or fence interrupted | Check current observations and repeat isolation if still required |
 | Create may have succeeded | Require a unique running machine matching operation label, name and placement |
 | Route reply lost | Read the target, skip a completed change and reject unrelated ownership |
@@ -19,6 +20,14 @@ We reviewed Virtax at [defc4b8](https://github.com/boxd-sh/virtax/tree/defc4b89c
 | Retirement fails | Keep the old ID for cleanup on healthy ticks |
 
 The journal uses a local file lock, private files, fsync and atomic rename on Linux. It assumes one controller and exclusive operational control of the workload. State corruption and configuration mismatch must be investigated. The state directory is sensitive and must be protected like cluster credentials.
+
+## Journal upgrade
+
+Back up a stopped controller's private state before deployment. Opening version 1 upgrades it atomically to version 2. The new version prevents an older controller from silently ignoring retention and state validation fields. In stable monitoring, the newest healthy checkpoint's upper bound initializes the application state floor. Older records cannot reconstruct points already pruned. Do not downgrade or replace the current journal with a stale backup.
+
+The controller persists the crash report in the capture intent before calling Virtax. A rejected or interrupted capture leaves a private `incident-degraded-N.json`. HTTP 503 means evidence was unconfirmed. The guard still attempts recovery on a later tick. A live worker with a known pending point stays blocked on readiness. A lost reply may leave an untracked remote point. The operator must reconcile the inventory.
+
+`retained_sources` maps protected originals to the unconfirmed forensic point ID, or null when unknown. These machines and their disks require manual inspection and retirement. The map is a record of retention decisions, not a live inventory. Never restart a retained writer. `last_promotion` links the source, selected checkpoint, destination and fencing outcome. Archive each trial before a later promotion overwrites it.
 
 ## Ideas from other platforms
 
