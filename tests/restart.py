@@ -21,6 +21,7 @@ def simulate(root, args):
         print(*args, file=calls)
     route = root / "target"
     stopped = (root / "stopped").exists()
+    delayed = (root / "delayed").exists()
 
     def machine(name):
         old = name == "mch_old"
@@ -31,6 +32,13 @@ def simulate(root, args):
 
     if op == "machine list":
         if "--label" in args and args[args.index("--label")+1].startswith("aegis.operation="):
+            if delayed and (root / "hidden").exists():
+                (root / "hidden").unlink()
+                return {"machines": []}
+            if delayed:
+                found = machine("mch_new")
+                found["labels"]["aegis.operation"] = (root / "operation").read_text()
+                return {"machines": [found]}
             return {"machines": []}
         return {"machines": [machine("mch_old"), machine("mch_new")] if
                 (root / "created").exists() else [machine("mch_old")]}
@@ -67,13 +75,13 @@ def simulate(root, args):
         return dict(id=args[2], ready=True, disks=[dict(name="boot", disk="dsk_source")])
     if op == "disk copy":
         assert stopped
-        if (root / "retry").exists():
+        if delayed or (root / "retry").exists():
             count = (root / "calls").read_text().count("disk copy")
             name = f"dsk_copy_{count}"
             labels = dict(args[i+1].split("=", 1) for i, arg in enumerate(args) if arg == "--label")
             disk = dict(id=name, labels=labels, frozen=False, name=args[args.index("--name")+1])
             (root / name).write_text(json.dumps(disk))
-            if count == 1:
+            if count == 1 and not delayed:
                 sys.exit(1)  # Copy committed but response lost.
             return {"id": name}
         return {"id": "dsk_copy"}
@@ -82,6 +90,8 @@ def simulate(root, args):
         disks = [json.loads(f.read_text()) for f in root.glob("dsk_copy_*")]
         return {"disks": [d for d in disks if d["labels"].get(key) == val]}
     if op == "disk remove":
+        if delayed and (root / "created").exists():
+            sys.exit(4)  # Virtax refuses to remove a disk in use.
         assert args[2] in ("dsk_copy_1", "dsk_copy_2") and not (root / "created").exists()
         (root / args[2]).unlink()
         return {}
@@ -102,6 +112,11 @@ def simulate(root, args):
                 sys.exit(1)  # Rejected before creation.
             assert args[2] == "dsk_copy_3" and not (root / "dsk_copy_2").exists()
         (root / "created").touch(exist_ok=False)
+        if delayed:
+            operation = next(a.split("=", 1)[1] for a in args if a.startswith("aegis.operation="))
+            (root / "operation").write_text(operation)
+            (root / "hidden").touch()
+            sys.exit(1)
         return {"id": "mch_new"}
     if op == "port route":
         assert args[4] == "mch_new:eth0:8080" and (root / "probed").exists()
@@ -125,7 +140,9 @@ def wait_for(child, condition):
     raise TimeoutError("expected transition did not occur")
 
 
-def run(root, binary, degraded=False, prompt=False, retry=False):
+def run(root, binary, degraded=False, prompt=False, retry=False, delayed=False):
+    if delayed:
+        (root / "delayed").touch()
     if prompt:
         (root / "slow").touch()
     if retry:
@@ -223,6 +240,11 @@ guest_port = 8080
         wait_for(second, lambda: (root / "removed").exists())
         assert json.loads(state.read_text())["current_machine"] == "mch_new"
         calls = (root / "calls").read_text()
+        if delayed:
+            assert calls.count("machine create") == 1 and calls.count("disk copy") == 1
+            assert (root / "dsk_copy_1").exists()
+            print("PASS — hidden committed machine adopted without duplicate creation")
+            return
         if retry:
             assert calls.count("disk copy") == 3 and calls.count("disk remove") == 2, calls
             assert calls.count("machine create") == 2 and calls.count("port route") == 1, calls
@@ -245,7 +267,7 @@ if __name__ == "__main__":
         if result is not None:
             print(json.dumps(result))
     else:
-        for case in ({"prompt": True}, {"degraded": True}, {"retry": True}):
+        for case in ({"prompt": True}, {"degraded": True}, {"retry": True}, {"delayed": True}):
             with tempfile.TemporaryDirectory() as folder:
                 run(Path(folder), sys.argv[1] if len(sys.argv) > 1 else "target/debug/guardiand",
                     **case)
