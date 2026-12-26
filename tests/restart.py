@@ -86,6 +86,9 @@ def simulate(root, args):
             return {"id": name}
         return {"id": "dsk_copy"}
     if op == "disk list":
+        if (root / "hide-first-list").exists():
+            (root / "hide-first-list").unlink()
+            return {"disks": []}
         key, val = args[args.index("--label")+1].split("=", 1)
         disks = [json.loads(f.read_text()) for f in root.glob("dsk_copy_*")]
         return {"disks": [d for d in disks if d["labels"].get(key) == val]}
@@ -147,6 +150,7 @@ def run(root, binary, degraded=False, prompt=False, retry=False, delayed=False):
         (root / "slow").touch()
     if retry:
         (root / "retry").touch()
+        (root / "hide-first-list").touch()
     (root / 'source').write_text('37')
     route = root / "target"
     route.write_text("mch_old")
