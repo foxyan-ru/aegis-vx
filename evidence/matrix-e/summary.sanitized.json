@@ -1,0 +1,104 @@
+{
+  "gate": "PLAN.md section 6.4 guest crash handling / Matrix E",
+  "result": "PASS",
+  "checked_utc": "2026-12-27T03:27:33Z",
+  "release": {
+    "version": "0.1.2",
+    "commit": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+    "ci_run": "52012825626"
+  },
+  "source_point": {
+    "id": "e5c560e84fd4",
+    "made": "2026-12-27T02:32:04.642446545Z",
+    "source_machine": "fc65be9c6ca1",
+    "boot_disk": "a6669cf04d0f",
+    "source_crash_log_utc": "2026-12-27T02:32:04.589885Z",
+    "source_crash_message": "simulate-crash called: aborting process (SIGABRT)",
+    "point_selected_by_controller_as_last_forensic": true
+  },
+  "forensic_copy": {
+    "machine_id": "897036830537",
+    "name": "aegis-v12-forensic-restore",
+    "worker": "worker-1",
+    "phase_at_check": "running",
+    "labels_at_check": {},
+    "network_id": "398da7961b20",
+    "disk_id": "9114911957f2",
+    "created_utc": "2026-12-27T03:12:58Z"
+  },
+  "isolation": {
+    "create_egress": false,
+    "guest_external_tcp_1_1_1_1_443_result": "timeout rc=124",
+    "guest_trigger_10_64_255_200_7000_result": "connected rc=0",
+    "forensic_ha_label": false,
+    "production_ha_machines_at_check": [
+      "7e14288e448f"
+    ],
+    "production_guardian_pid": "183570",
+    "production_phase": "Monitor",
+    "production_floor": 2213,
+    "production_state_http_counter": 2213,
+    "production_state_unchanged_during_restore": true
+  },
+  "guest": {
+    "hostname": "aegis-v12-forensic-restore",
+    "os": "Debian GNU/Linux 12 (bookworm)",
+    "kernel": "6.18.66 #1 SMP PREEMPT_DYNAMIC Mon Nov 30 11:54:05 UTC 2026 x86_64",
+    "core_pattern": "|/usr/local/bin/aegis catch %P %s %e",
+    "core_pipe_limit": 4,
+    "core_uses_pid": 0,
+    "suid_dumpable": 0,
+    "demo_app_sha256": "51981773596fdd518ec952b15a8a74405c1c54f2a0940a3161131b8d5eceb716",
+    "aegis_agent_sha256": "d34863107159651c6947b45eb01b6db19a4780a646e07bc424053d22f6dd5dda",
+    "local_agent_health": "ok",
+    "trigger_health": "ok",
+    "trigger_whois": {
+      "http_status": 200,
+      "machine_id": "897036830537"
+    }
+  },
+  "core": {
+    "guest_path": "/var/crash/core",
+    "private_ctl_copy": "redacted",
+    "size_bytes": 2809856,
+    "sha256": "b2c5eb5e6a742f69f0f36093f8d5d56d521d3d6b5ed6d5b9f5893268c0c061d8",
+    "elf_type": "ET_CORE x86-64",
+    "guest_birth_utc": "2026-12-27T03:13:01.812251880+00:00",
+    "guest_modify_utc": "2026-12-27T03:13:01.842251881+00:00",
+    "generated_by": "/usr/local/bin/demo-app",
+    "signal": "SIGABRT (6)",
+    "backtrace_status": "readable; Rust application frames resolve to demo_app::simulate_crash and std::process::abort",
+    "provenance_note": "The point was captured 53 ms after the source log recorded SIGABRT while the abort was in progress. The core file's Birth time is after the restored copy started, so this is a core materialized when the restored guest resumed the in-flight abort, not a pre-capture file. The restored guest had no demo-app process and no /run/aegis-demo.pid when inspected."
+  },
+  "debugger": {
+    "gdb_version": "GNU gdb (Debian 13.1-3) 13.1",
+    "gdb_installed_in_disposable_guest": true,
+    "gdb_install_rc": 0,
+    "offline_bundle_packages": 42,
+    "offline_bundle_sha256_file": "redacted",
+    "matching_binary_hash_verified": true,
+    "debug_symbols": "Rust symbol names resolved in demo-app; libc/libm/libgcc shared libraries reported missing debugging information",
+    "efi_fallback_needed": false,
+    "efi_reason": "OCI guest generated and exposed a readable ELF core and useful backtrace"
+  },
+  "evidence_files": [
+    "guest-inspect.txt",
+    "core-stat.txt",
+    "core-header.txt",
+    "core.sha256",
+    "core-stat-ctl.txt",
+    "core-elf-notes.txt",
+    "gdb-backtrace.txt",
+    "gdb-install.txt",
+    "gdb-version.txt",
+    "machine-create.json",
+    "machine-update.json",
+    "network-probe.txt",
+    "point-forensic.json"
+  ],
+  "limitations": [
+    "The core is a post-restore replay core; it is not evidence that a core file existed in the original point snapshot before capture.",
+    "Shared-library frame names in libc are obscured without libc6-dbg; application frames are resolved.",
+    "A full caller-identity failure/rejection path was not forced here; the required trigger WhoIs identity check was verified from the restored guest."
+  ]
+}

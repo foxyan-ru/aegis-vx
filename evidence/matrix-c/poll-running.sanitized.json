@@ -1,0 +1,21 @@
+{
+  "started_utc": "2026-12-27T02:45:09.513429+00:00",
+  "duration_s": 300.0,
+  "target_period_ms": 20.0,
+  "attempts": 15000,
+  "ok": 15000,
+  "failed": 0,
+  "failure_rate": 0.0,
+  "counter_values": {
+    "2213": 15000
+  },
+  "first_ok_utc": "2026-12-27T02:40:09.535942+00:00",
+  "last_ok_utc": "2026-12-27T02:45:09.513400+00:00",
+  "median_success_gap_ms": 19.997126,
+  "p95_success_gap_ms": 20.675714,
+  "max_success_gap_ms": 76.43405,
+  "median_attempt_interval_ms": 20.000036,
+  "p95_attempt_interval_ms": 20.043357,
+  "max_attempt_interval_ms": 47.149043,
+  "failures_sample": []
+}

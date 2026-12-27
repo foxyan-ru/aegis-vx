@@ -6,6 +6,8 @@ A Rust controller that restores a [Virtax](https://virtax.dev) microVM from a ch
 
 **Experimental.** One controller manages one workload and one TCP port. The default lab runs inside an isolated container. A live controller can stop machines and delete their disks. If forensic capture fails, the controller [preserves the last good checkpoint](VALIDATION.md#capture-failure-regression) and holds the original machine for operator review. See the [journal upgrade notes](DESIGN.md#journal-upgrade) before deployment.
 
+Live campaign evidence: [TEST_REPORT.md](TEST_REPORT.md), [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md), [RECOVERY_EVIDENCE.md](RECOVERY_EVIDENCE.md), and [evidence/README.md](evidence/README.md).
+
 ## Try it with Docker
 
 From the repository root, use Docker with BuildKit and Linux containers. The build downloads Rust dependencies. The test runs without network access outside the container, cloud credentials, KVM, published ports or host mounts.

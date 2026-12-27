@@ -1,0 +1,1538 @@
+{
+  "trials": [
+    {
+      "label": "baseline-crash",
+      "scenario": "crash",
+      "trial": 1,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798336727317067105,
+      "marker_utc": "2026-12-27T01:58:47.317067105Z",
+      "trigger_start_utc": "2026-12-27T01:58:47.317105859Z",
+      "trigger_end_utc": "2026-12-27T01:58:47.864685417Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "0b59eb6f21d9",
+      "source_worker": "13029f9e83d1",
+      "target": "032350903ea2",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "2aac2944f3ce",
+      "signal": "Crash",
+      "expected_restored_counter": 38,
+      "bounds": [
+        38,
+        38
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 1,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1798,
+      "marker_to_recovery_ms": 2050,
+      "point_checkpoint_recorded_utc": "2026-12-27T01:58:41.423357Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 5893.748931,
+      "point_age_upper_bound_ms": 6441.328489,
+      "sample_count": 6,
+      "success_samples": 4,
+      "failed_samples": 2,
+      "read_ms": {
+        "n": 6,
+        "median": 2.0,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 2,
+        "median": 647.0,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 5,
+        "median": 252,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2048,
+        "max": 2048
+      },
+      "end_to_next_start_ms": {
+        "n": 5,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2048
+    },
+    {
+      "label": "baseline-hang",
+      "scenario": "hang",
+      "trial": 1,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337600003628659,
+      "marker_utc": "2026-12-27T02:13:20.003628659Z",
+      "trigger_start_utc": "2026-12-27T02:13:20.003661870Z",
+      "trigger_end_utc": "2026-12-27T02:13:21.162258698Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "82f58d2ec3e8",
+      "source_worker": "13029f9e83d1",
+      "target": "bcadf93a2f43",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "1e676c99ac21",
+      "signal": "Hang",
+      "expected_restored_counter": 48,
+      "bounds": [
+        48,
+        48
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 1,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 37835,
+      "marker_to_recovery_ms": 38088,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:13:17.848548Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2155.11403,
+      "point_age_upper_bound_ms": 3313.710858,
+      "sample_count": 35,
+      "success_samples": 5,
+      "failed_samples": 30,
+      "read_ms": {
+        "n": 35,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 30,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 34,
+        "median": 1253.0,
+        "p95": 1253,
+        "max": 1253
+      },
+      "successful_sample_gap_ms": {
+        "n": 4,
+        "median": 253.0,
+        "p95": 37832,
+        "max": 37832
+      },
+      "end_to_next_start_ms": {
+        "n": 34,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 38085
+    },
+    {
+      "label": "crash-t10",
+      "scenario": "crash",
+      "trial": 10,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337543790759189,
+      "marker_utc": "2026-12-27T02:12:23.790759189Z",
+      "trigger_start_utc": "2026-12-27T02:12:23.790798317Z",
+      "trigger_end_utc": "2026-12-27T02:12:24.285197531Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "c33fc64a046d",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "82f58d2ec3e8",
+      "target_worker": "13029f9e83d1",
+      "point": "9a7831a56a17",
+      "signal": "Crash",
+      "expected_restored_counter": 47,
+      "bounds": [
+        47,
+        47
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1996,
+      "marker_to_recovery_ms": 2248,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:12:21.728915Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2061.883373,
+      "point_age_upper_bound_ms": 2556.282587,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 239,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.5,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2246,
+        "max": 2246
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2246
+    },
+    {
+      "label": "crash-t2",
+      "scenario": "crash",
+      "trial": 2,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337263126320304,
+      "marker_utc": "2026-12-27T02:07:43.126320304Z",
+      "trigger_start_utc": "2026-12-27T02:07:43.126369092Z",
+      "trigger_end_utc": "2026-12-27T02:07:43.625689770Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "032350903ea2",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "a1ed502156b4",
+      "target_worker": "13029f9e83d1",
+      "point": "67ba7c00ae1d",
+      "signal": "Crash",
+      "expected_restored_counter": 39,
+      "bounds": [
+        39,
+        39
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1997,
+      "marker_to_recovery_ms": 2249,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:07:41.896453Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 1229.916228,
+      "point_age_upper_bound_ms": 1729.236906,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1002,
+        "max": 1002
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 241,
+        "p95": 1002,
+        "max": 1002
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.0,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2247,
+        "max": 2247
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2247
+    },
+    {
+      "label": "crash-t3",
+      "scenario": "crash",
+      "trial": 3,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337298280430626,
+      "marker_utc": "2026-12-27T02:08:18.280430626Z",
+      "trigger_start_utc": "2026-12-27T02:08:18.280471088Z",
+      "trigger_end_utc": "2026-12-27T02:08:18.659828511Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "a1ed502156b4",
+      "source_worker": "13029f9e83d1",
+      "target": "fe0146eb7ff7",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "73a81f72a807",
+      "signal": "Crash",
+      "expected_restored_counter": 40,
+      "bounds": [
+        40,
+        40
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1880,
+      "marker_to_recovery_ms": 2133,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:08:16.335451Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 1945.020208,
+      "point_age_upper_bound_ms": 2324.377631,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 3,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 125,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 253.0,
+        "p95": 1251,
+        "max": 1251
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 2130,
+        "max": 2130
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2130
+    },
+    {
+      "label": "crash-t4",
+      "scenario": "crash",
+      "trial": 4,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337333326634470,
+      "marker_utc": "2026-12-27T02:08:53.326634470Z",
+      "trigger_start_utc": "2026-12-27T02:08:53.326673082Z",
+      "trigger_end_utc": "2026-12-27T02:08:53.791010622Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "fe0146eb7ff7",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "59ac269f2319",
+      "target_worker": "13029f9e83d1",
+      "point": "ef47357a155b",
+      "signal": "Crash",
+      "expected_restored_counter": 41,
+      "bounds": [
+        41,
+        41
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1966,
+      "marker_to_recovery_ms": 2218,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:08:51.475881Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 1850.791866,
+      "point_age_upper_bound_ms": 2315.129406,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 209,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.0,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2216,
+        "max": 2216
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.5,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2216
+    },
+    {
+      "label": "crash-t5",
+      "scenario": "crash",
+      "trial": 5,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337368465872526,
+      "marker_utc": "2026-12-27T02:09:28.465872526Z",
+      "trigger_start_utc": "2026-12-27T02:09:28.465913286Z",
+      "trigger_end_utc": "2026-12-27T02:09:28.872723801Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "59ac269f2319",
+      "source_worker": "13029f9e83d1",
+      "target": "fcec9717e0c5",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "ce5326f679a1",
+      "signal": "Crash",
+      "expected_restored_counter": 42,
+      "bounds": [
+        42,
+        42
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1909,
+      "marker_to_recovery_ms": 2161,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:09:26.364064Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2101.849286,
+      "point_age_upper_bound_ms": 2508.659801,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 153,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.0,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2160,
+        "max": 2160
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 251.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2160
+    },
+    {
+      "label": "crash-t6",
+      "scenario": "crash",
+      "trial": 6,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337403543875177,
+      "marker_utc": "2026-12-27T02:10:03.543875177Z",
+      "trigger_start_utc": "2026-12-27T02:10:03.543915046Z",
+      "trigger_end_utc": "2026-12-27T02:10:03.953438486Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "fcec9717e0c5",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "238be77b62af",
+      "target_worker": "13029f9e83d1",
+      "point": "840157210ae7",
+      "signal": "Crash",
+      "expected_restored_counter": 43,
+      "bounds": [
+        43,
+        43
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1910,
+      "marker_to_recovery_ms": 2163,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:10:01.497026Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2046.888998,
+      "point_age_upper_bound_ms": 2456.412438,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 154,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.0,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 2161,
+        "max": 2161
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.5,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2161
+    },
+    {
+      "label": "crash-t7",
+      "scenario": "crash",
+      "trial": 7,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337438635402245,
+      "marker_utc": "2026-12-27T02:10:38.635402245Z",
+      "trigger_start_utc": "2026-12-27T02:10:38.635443184Z",
+      "trigger_end_utc": "2026-12-27T02:10:39.029372076Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "238be77b62af",
+      "source_worker": "13029f9e83d1",
+      "target": "62dc77a04306",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "06b5aa9aa349",
+      "signal": "Crash",
+      "expected_restored_counter": 44,
+      "bounds": [
+        44,
+        44
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1894,
+      "marker_to_recovery_ms": 2146,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:10:36.536763Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2098.680304,
+      "point_age_upper_bound_ms": 2492.609196,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 138,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.5,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 2144,
+        "max": 2144
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.5,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2144
+    },
+    {
+      "label": "crash-t8",
+      "scenario": "crash",
+      "trial": 8,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337473704404487,
+      "marker_utc": "2026-12-27T02:11:13.704404487Z",
+      "trigger_start_utc": "2026-12-27T02:11:13.704443007Z",
+      "trigger_end_utc": "2026-12-27T02:11:14.344104153Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "62dc77a04306",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "188927a5bd5d",
+      "target_worker": "13029f9e83d1",
+      "point": "f7f9bf857fe7",
+      "signal": "Crash",
+      "expected_restored_counter": 45,
+      "bounds": [
+        45,
+        45
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1891,
+      "marker_to_recovery_ms": 2143,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:11:11.676129Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2028.313983,
+      "point_age_upper_bound_ms": 2667.975129,
+      "sample_count": 6,
+      "success_samples": 4,
+      "failed_samples": 2,
+      "read_ms": {
+        "n": 6,
+        "median": 2.0,
+        "p95": 1001,
+        "max": 1001
+      },
+      "failed_read_ms": {
+        "n": 2,
+        "median": 693.5,
+        "p95": 1001,
+        "max": 1001
+      },
+      "sample_start_gap_ms": {
+        "n": 5,
+        "median": 253,
+        "p95": 1251,
+        "max": 1251
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 2141,
+        "max": 2141
+      },
+      "end_to_next_start_ms": {
+        "n": 5,
+        "median": 250,
+        "p95": 252,
+        "max": 252
+      },
+      "first_recovery_sample_sent_ms": 2141
+    },
+    {
+      "label": "crash-t9",
+      "scenario": "crash",
+      "trial": 9,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337508761546891,
+      "marker_utc": "2026-12-27T02:11:48.761546891Z",
+      "trigger_start_utc": "2026-12-27T02:11:48.761584654Z",
+      "trigger_end_utc": "2026-12-27T02:11:49.112520328Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "188927a5bd5d",
+      "source_worker": "13029f9e83d1",
+      "target": "c33fc64a046d",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "2520d6a3cd9c",
+      "signal": "Crash",
+      "expected_restored_counter": 46,
+      "bounds": [
+        46,
+        46
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 1850,
+      "marker_to_recovery_ms": 2102,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:11:46.730026Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2031.55867,
+      "point_age_upper_bound_ms": 2382.494344,
+      "sample_count": 7,
+      "success_samples": 4,
+      "failed_samples": 3,
+      "read_ms": {
+        "n": 7,
+        "median": 2,
+        "p95": 1002,
+        "max": 1002
+      },
+      "failed_read_ms": {
+        "n": 3,
+        "median": 94,
+        "p95": 1002,
+        "max": 1002
+      },
+      "sample_start_gap_ms": {
+        "n": 6,
+        "median": 252.5,
+        "p95": 1252,
+        "max": 1252
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 2100,
+        "max": 2100
+      },
+      "end_to_next_start_ms": {
+        "n": 6,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 2100
+    },
+    {
+      "label": "hang-t10",
+      "scenario": "hang",
+      "trial": 10,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798338273199797838,
+      "marker_utc": "2026-12-27T02:24:33.199797838Z",
+      "trigger_start_utc": "2026-12-27T02:24:33.199831351Z",
+      "trigger_end_utc": "2026-12-27T02:24:34.362947732Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "3ab6b92722a8",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "50dcdd28d7d6",
+      "target_worker": "13029f9e83d1",
+      "point": "0491cb6c1716",
+      "signal": "Hang",
+      "expected_restored_counter": 57,
+      "bounds": [
+        57,
+        57
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 40092,
+      "marker_to_recovery_ms": 40344,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:24:32.862210Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 337.621303,
+      "point_age_upper_bound_ms": 1500.737684,
+      "sample_count": 36,
+      "success_samples": 4,
+      "failed_samples": 32,
+      "read_ms": {
+        "n": 36,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 32,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 35,
+        "median": 1253,
+        "p95": 1254,
+        "max": 1254
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 40342,
+        "max": 40342
+      },
+      "end_to_next_start_ms": {
+        "n": 35,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 40342
+    },
+    {
+      "label": "hang-t2",
+      "scenario": "hang",
+      "trial": 2,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337699226300021,
+      "marker_utc": "2026-12-27T02:14:59.226300021Z",
+      "trigger_start_utc": "2026-12-27T02:14:59.226334146Z",
+      "trigger_end_utc": "2026-12-27T02:15:00.390230629Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "bcadf93a2f43",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "1a35f1c1706b",
+      "target_worker": "13029f9e83d1",
+      "point": "6bb7b85149ce",
+      "signal": "Hang",
+      "expected_restored_counter": 49,
+      "bounds": [
+        49,
+        49
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 31328,
+      "marker_to_recovery_ms": 31580,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:14:50.192789Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 9033.545154,
+      "point_age_upper_bound_ms": 10197.441637,
+      "sample_count": 29,
+      "success_samples": 4,
+      "failed_samples": 25,
+      "read_ms": {
+        "n": 29,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1010
+      },
+      "failed_read_ms": {
+        "n": 25,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1010
+      },
+      "sample_start_gap_ms": {
+        "n": 28,
+        "median": 1253.0,
+        "p95": 1255,
+        "max": 1261
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 31578,
+        "max": 31578
+      },
+      "end_to_next_start_ms": {
+        "n": 28,
+        "median": 250.5,
+        "p95": 251,
+        "max": 252
+      },
+      "first_recovery_sample_sent_ms": 31578
+    },
+    {
+      "label": "hang-t3",
+      "scenario": "hang",
+      "trial": 3,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337763720453090,
+      "marker_utc": "2026-12-27T02:16:03.720453090Z",
+      "trigger_start_utc": "2026-12-27T02:16:03.720486138Z",
+      "trigger_end_utc": "2026-12-27T02:16:04.861153227Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "1a35f1c1706b",
+      "source_worker": "13029f9e83d1",
+      "target": "a702ad68ed86",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "665547c4cb6b",
+      "signal": "Hang",
+      "expected_restored_counter": 50,
+      "bounds": [
+        50,
+        50
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 38834,
+      "marker_to_recovery_ms": 39086,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:16:01.663890Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2056.596218,
+      "point_age_upper_bound_ms": 3197.263307,
+      "sample_count": 35,
+      "success_samples": 4,
+      "failed_samples": 31,
+      "read_ms": {
+        "n": 35,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 31,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 34,
+        "median": 1253.0,
+        "p95": 1253,
+        "max": 1254
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 39084,
+        "max": 39084
+      },
+      "end_to_next_start_ms": {
+        "n": 34,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 39084
+    },
+    {
+      "label": "hang-t4",
+      "scenario": "hang",
+      "trial": 4,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337833722293068,
+      "marker_utc": "2026-12-27T02:17:13.722293068Z",
+      "trigger_start_utc": "2026-12-27T02:17:13.722326501Z",
+      "trigger_end_utc": "2026-12-27T02:17:14.856273212Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "a702ad68ed86",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "efdc4c19df6a",
+      "target_worker": "13029f9e83d1",
+      "point": "89ba4702674b",
+      "signal": "Hang",
+      "expected_restored_counter": 51,
+      "bounds": [
+        51,
+        51
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 40091,
+      "marker_to_recovery_ms": 40344,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:17:13.234372Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 487.954661,
+      "point_age_upper_bound_ms": 1621.901372,
+      "sample_count": 36,
+      "success_samples": 4,
+      "failed_samples": 32,
+      "read_ms": {
+        "n": 36,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1004
+      },
+      "failed_read_ms": {
+        "n": 32,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1004
+      },
+      "sample_start_gap_ms": {
+        "n": 35,
+        "median": 1253,
+        "p95": 1254,
+        "max": 1254
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 40341,
+        "max": 40341
+      },
+      "end_to_next_start_ms": {
+        "n": 35,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 40341
+    },
+    {
+      "label": "hang-t5",
+      "scenario": "hang",
+      "trial": 5,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337904974274079,
+      "marker_utc": "2026-12-27T02:18:24.974274079Z",
+      "trigger_start_utc": "2026-12-27T02:18:24.974307479Z",
+      "trigger_end_utc": "2026-12-27T02:18:26.105439021Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "efdc4c19df6a",
+      "source_worker": "13029f9e83d1",
+      "target": "ba67101b1ab6",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "0049b2737081",
+      "signal": "Hang",
+      "expected_restored_counter": 52,
+      "bounds": [
+        52,
+        52
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 40089,
+      "marker_to_recovery_ms": 40342,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:18:24.442598Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 531.709335,
+      "point_age_upper_bound_ms": 1662.840877,
+      "sample_count": 36,
+      "success_samples": 4,
+      "failed_samples": 32,
+      "read_ms": {
+        "n": 36,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 32,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 35,
+        "median": 1253,
+        "p95": 1253,
+        "max": 1253
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 40339,
+        "max": 40339
+      },
+      "end_to_next_start_ms": {
+        "n": 35,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 40339
+    },
+    {
+      "label": "hang-t6",
+      "scenario": "hang",
+      "trial": 6,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798337976246010942,
+      "marker_utc": "2026-12-27T02:19:36.246010942Z",
+      "trigger_start_utc": "2026-12-27T02:19:36.246044930Z",
+      "trigger_end_utc": "2026-12-27T02:19:37.376007340Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "ba67101b1ab6",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "e7c204052b4a",
+      "target_worker": "13029f9e83d1",
+      "point": "79940c770bd6",
+      "signal": "Hang",
+      "expected_restored_counter": 53,
+      "bounds": [
+        53,
+        53
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 40096,
+      "marker_to_recovery_ms": 40349,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:19:36.000104Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 245.940994,
+      "point_age_upper_bound_ms": 1375.903404,
+      "sample_count": 36,
+      "success_samples": 4,
+      "failed_samples": 32,
+      "read_ms": {
+        "n": 36,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1005
+      },
+      "failed_read_ms": {
+        "n": 32,
+        "median": 1002.5,
+        "p95": 1003,
+        "max": 1005
+      },
+      "sample_start_gap_ms": {
+        "n": 35,
+        "median": 1253,
+        "p95": 1254,
+        "max": 1256
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 40347,
+        "max": 40347
+      },
+      "end_to_next_start_ms": {
+        "n": 35,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 40347
+    },
+    {
+      "label": "hang-t7",
+      "scenario": "hang",
+      "trial": 7,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798338064936928447,
+      "marker_utc": "2026-12-27T02:21:04.936928447Z",
+      "trigger_start_utc": "2026-12-27T02:21:04.936963750Z",
+      "trigger_end_utc": "2026-12-27T02:21:06.060643654Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "e7c204052b4a",
+      "source_worker": "13029f9e83d1",
+      "target": "4d1e65187ffc",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "9802121b0121",
+      "signal": "Hang",
+      "expected_restored_counter": 54,
+      "bounds": [
+        54,
+        54
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 33826,
+      "marker_to_recovery_ms": 34078,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:20:57.915179Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 7021.784742,
+      "point_age_upper_bound_ms": 8145.464646,
+      "sample_count": 31,
+      "success_samples": 4,
+      "failed_samples": 27,
+      "read_ms": {
+        "n": 31,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 27,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 30,
+        "median": 1253.0,
+        "p95": 1253,
+        "max": 1253
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 34076,
+        "max": 34076
+      },
+      "end_to_next_start_ms": {
+        "n": 30,
+        "median": 250.0,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 34076
+    },
+    {
+      "label": "hang-t8",
+      "scenario": "hang",
+      "trial": 8,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798338129927877965,
+      "marker_utc": "2026-12-27T02:22:09.927877965Z",
+      "trigger_start_utc": "2026-12-27T02:22:09.927912460Z",
+      "trigger_end_utc": "2026-12-27T02:22:11.067780316Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "4d1e65187ffc",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "3501fac04f2b",
+      "target_worker": "13029f9e83d1",
+      "point": "4c845b825a8d",
+      "signal": "Hang",
+      "expected_restored_counter": 55,
+      "bounds": [
+        55,
+        55
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 40090,
+      "marker_to_recovery_ms": 40342,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:22:09.535721Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 392.1915,
+      "point_age_upper_bound_ms": 1532.059356,
+      "sample_count": 36,
+      "success_samples": 4,
+      "failed_samples": 32,
+      "read_ms": {
+        "n": 36,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 32,
+        "median": 1002.0,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 35,
+        "median": 1253,
+        "p95": 1253,
+        "max": 1253
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 252,
+        "p95": 40340,
+        "max": 40340
+      },
+      "end_to_next_start_ms": {
+        "n": 35,
+        "median": 250,
+        "p95": 251,
+        "max": 251
+      },
+      "first_recovery_sample_sent_ms": 40340
+    },
+    {
+      "label": "hang-t9",
+      "scenario": "hang",
+      "trial": 9,
+      "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+      "marker_utc_ns": 1798338203185563432,
+      "marker_utc": "2026-12-27T02:23:23.185563432Z",
+      "trigger_start_utc": "2026-12-27T02:23:23.185595567Z",
+      "trigger_end_utc": "2026-12-27T02:23:24.307434264Z",
+      "trigger_rc": 0,
+      "observer_rc": 0,
+      "source": "3501fac04f2b",
+      "source_worker": "13029f9e83d1",
+      "target": "3ab6b92722a8",
+      "target_worker": "fc8e34e0d6c8",
+      "point": "c8c7d86df2b9",
+      "signal": "Hang",
+      "expected_restored_counter": 56,
+      "bounds": [
+        56,
+        56
+      ],
+      "source_retained": false,
+      "fenced": false,
+      "cleanup_count": 0,
+      "disk_only": false,
+      "attempts": 1,
+      "promotion_at_ms": 38840,
+      "marker_to_recovery_ms": 39093,
+      "point_checkpoint_recorded_utc": "2026-12-27T02:23:21.137588Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 2048.007599,
+      "point_age_upper_bound_ms": 3169.846296,
+      "sample_count": 35,
+      "success_samples": 4,
+      "failed_samples": 31,
+      "read_ms": {
+        "n": 35,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "failed_read_ms": {
+        "n": 31,
+        "median": 1002,
+        "p95": 1003,
+        "max": 1003
+      },
+      "sample_start_gap_ms": {
+        "n": 34,
+        "median": 1253.0,
+        "p95": 1253,
+        "max": 1254
+      },
+      "successful_sample_gap_ms": {
+        "n": 3,
+        "median": 253,
+        "p95": 39090,
+        "max": 39090
+      },
+      "end_to_next_start_ms": {
+        "n": 34,
+        "median": 250.0,
+        "p95": 251,
+        "max": 252
+      },
+      "first_recovery_sample_sent_ms": 39090
+    }
+  ],
+  "matrix_b": [
+    {
+      "trial": 1,
+      "source": "50dcdd28d7d6",
+      "source_worker": "13029f9e83d1",
+      "target": "18c854053a9e",
+      "target_worker": "fc8e34e0d6c8",
+      "signal": "Crash",
+      "point": "09cd4a2b1660",
+      "bounds": [
+        58,
+        58
+      ],
+      "actual_restored": 58,
+      "actual_restored_in_bounds": true,
+      "source_retained": false,
+      "cleanup_count": 1,
+      "trigger_start_utc": "2026-12-27T02:29:49.845812+00:00",
+      "trigger_end_utc": "2026-12-27T02:29:50.312532+00:00",
+      "trigger_rc": 0,
+      "promotion_seen_utc": "2026-12-27T02:29:51.723401+00:00",
+      "controller_promotion_utc": "2026-12-27T02:29:51.747459Z",
+      "point_checkpoint_recorded_utc": "2026-12-27T02:29:44.441913Z",
+      "point_captured_before_action_start": true,
+      "point_age_min_possible_ms": 5403.893771,
+      "point_age_upper_bound_ms": 5870.61492,
+      "last_ack_request": 10,
+      "last_ack_value": 69,
+      "first_ack_after_request": 15,
+      "first_ack_after_value": 59,
+      "uncertain_count": 4,
+      "lost_acknowledged_values_above_restored": 11,
+      "cleared_utc": "2026-12-27T02:30:23.224064+00:00"
+    },
+    {
+      "trial": 2,
+      "source": "18c854053a9e",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "bdcda50d8e4b",
+      "target_worker": "13029f9e83d1",
+      "signal": "Crash",
+      "point": "c0cf8553ec83",
+      "bounds": [
+        351,
+        355
+      ],
+      "actual_restored": 352,
+      "actual_restored_in_bounds": true,
+      "source_retained": false,
+      "cleanup_count": 0,
+      "trigger_start_utc": "2026-12-27T02:30:23.225039+00:00",
+      "trigger_end_utc": "2026-12-27T02:30:24.212237+00:00",
+      "trigger_rc": 0,
+      "promotion_seen_utc": "2026-12-27T02:30:25.624204+00:00",
+      "controller_promotion_utc": "2026-12-27T02:30:25.624973Z",
+      "point_checkpoint_recorded_utc": "2026-12-27T02:30:23.230858Z",
+      "point_captured_before_action_start": false,
+      "point_age_min_possible_ms": 0.0,
+      "point_age_upper_bound_ms": 981.37363,
+      "last_ack_request": 312,
+      "last_ack_value": 356,
+      "first_ack_after_request": 317,
+      "first_ack_after_value": 353,
+      "uncertain_count": 4,
+      "lost_acknowledged_values_above_restored": 4,
+      "cleared_utc": "2026-12-27T02:30:57.010043+00:00"
+    },
+    {
+      "trial": 3,
+      "source": "bdcda50d8e4b",
+      "source_worker": "13029f9e83d1",
+      "target": "e99d47414e85",
+      "target_worker": "fc8e34e0d6c8",
+      "signal": "Crash",
+      "point": "9cb8ce7b68bc",
+      "bounds": [
+        655,
+        659
+      ],
+      "actual_restored": 655,
+      "actual_restored_in_bounds": true,
+      "source_retained": false,
+      "cleanup_count": 1,
+      "trigger_start_utc": "2026-12-27T02:30:57.010869+00:00",
+      "trigger_end_utc": "2026-12-27T02:30:57.912010+00:00",
+      "trigger_rc": 0,
+      "promotion_seen_utc": "2026-12-27T02:30:59.273369+00:00",
+      "controller_promotion_utc": "2026-12-27T02:30:59.307821Z",
+      "point_checkpoint_recorded_utc": "2026-12-27T02:30:57.037053Z",
+      "point_captured_before_action_start": false,
+      "point_age_min_possible_ms": 0.0,
+      "point_age_upper_bound_ms": 874.950939,
+      "last_ack_request": 623,
+      "last_ack_value": 659,
+      "first_ack_after_request": 628,
+      "first_ack_after_value": 656,
+      "uncertain_count": 4,
+      "lost_acknowledged_values_above_restored": 4,
+      "cleared_utc": "2026-12-27T02:31:30.805131+00:00"
+    },
+    {
+      "trial": 4,
+      "source": "e99d47414e85",
+      "source_worker": "fc8e34e0d6c8",
+      "target": "fc65be9c6ca1",
+      "target_worker": "13029f9e83d1",
+      "signal": "Crash",
+      "point": "791e592341fb",
+      "bounds": [
+        948,
+        953
+      ],
+      "actual_restored": 949,
+      "actual_restored_in_bounds": true,
+      "source_retained": false,
+      "cleanup_count": 0,
+      "trigger_start_utc": "2026-12-27T02:31:30.805799+00:00",
+      "trigger_end_utc": "2026-12-27T02:31:31.775608+00:00",
+      "trigger_rc": 0,
+      "promotion_seen_utc": "2026-12-27T02:31:33.287341+00:00",
+      "controller_promotion_utc": "2026-12-27T02:31:33.290688Z",
+      "point_checkpoint_recorded_utc": "2026-12-27T02:31:30.855338Z",
+      "point_captured_before_action_start": false,
+      "point_age_min_possible_ms": 0.0,
+      "point_age_upper_bound_ms": 920.264194,
+      "last_ack_request": 925,
+      "last_ack_value": 953,
+      "first_ack_after_request": 931,
+      "first_ack_after_value": 950,
+      "uncertain_count": 5,
+      "lost_acknowledged_values_above_restored": 4,
+      "cleared_utc": "2026-12-27T02:32:04.581147+00:00"
+    },
+    {
+      "trial": 5,
+      "source": "fc65be9c6ca1",
+      "source_worker": "13029f9e83d1",
+      "target": "7e14288e448f",
+      "target_worker": "fc8e34e0d6c8",
+      "signal": "Crash",
+      "point": "ac59b89fd3d5",
+      "bounds": [
+        1241,
+        1245
+      ],
+      "actual_restored": 1242,
+      "actual_restored_in_bounds": true,
+      "source_retained": false,
+      "cleanup_count": 1,
+      "trigger_start_utc": "2026-12-27T02:32:04.582066+00:00",
+      "trigger_end_utc": "2026-12-27T02:32:05.594818+00:00",
+      "trigger_rc": 0,
+      "promotion_seen_utc": "2026-12-27T02:32:06.854761+00:00",
+      "controller_promotion_utc": "2026-12-27T02:32:06.877105Z",
+      "point_checkpoint_recorded_utc": "2026-12-27T02:32:04.616930Z",
+      "point_captured_before_action_start": false,
+      "point_age_min_possible_ms": 0.0,
+      "point_age_upper_bound_ms": 977.881404,
+      "last_ack_request": 1226,
+      "last_ack_value": 1245,
+      "first_ack_after_request": 1229,
+      "first_ack_after_value": 1243,
+      "uncertain_count": 2,
+      "lost_acknowledged_values_above_restored": 3,
+      "cleared_utc": "2026-12-27T02:32:38.239597+00:00"
+    }
+  ],
+  "log_summary": {
+    "lines": 641,
+    "checkpoints": 537,
+    "promotions": 25,
+    "restore_audits": 25,
+    "crash_reports": 15
+  }
+}

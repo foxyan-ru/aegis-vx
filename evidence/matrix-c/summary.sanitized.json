@@ -1,0 +1,63 @@
+{
+  "pids_before": [
+    174297
+  ],
+  "service_before": "active",
+  "pre_state": {
+    "phase": "Monitor",
+    "incident": null,
+    "cleanup": [],
+    "current_machine": "7e14288e448f",
+    "current_worker": "worker-0",
+    "state_floor": 2213
+  },
+  "running": {
+    "started_utc": "2026-12-27T02:45:09.513429+00:00",
+    "duration_s": 300.0,
+    "target_period_ms": 20.0,
+    "attempts": 15000,
+    "ok": 15000,
+    "failed": 0,
+    "failure_rate": 0.0,
+    "counter_values": {
+      "2213": 15000
+    },
+    "first_ok_utc": "2026-12-27T02:40:09.535942+00:00",
+    "last_ok_utc": "2026-12-27T02:45:09.513400+00:00",
+    "median_success_gap_ms": 19.997126,
+    "p95_success_gap_ms": 20.675714,
+    "max_success_gap_ms": 76.43405,
+    "median_attempt_interval_ms": 20.000036,
+    "p95_attempt_interval_ms": 20.043357,
+    "max_attempt_interval_ms": 47.149043,
+    "failures_sample": []
+  },
+  "stop_utc": "2026-12-27T02:45:09.523611+00:00",
+  "stop_rc": 0,
+  "service_after_stop_rc": 3,
+  "service_after_stop_text": "inactive",
+  "pids_after_stop": [],
+  "stopped": {
+    "started_utc": "2026-12-27T02:50:10.549043+00:00",
+    "duration_s": 300.0,
+    "target_period_ms": 20.0,
+    "attempts": 15000,
+    "ok": 15000,
+    "failed": 0,
+    "failure_rate": 0.0,
+    "counter_values": {
+      "2213": 15000
+    },
+    "first_ok_utc": "2026-12-27T02:45:10.568140+00:00",
+    "last_ok_utc": "2026-12-27T02:50:10.549021+00:00",
+    "median_success_gap_ms": 20.000829,
+    "p95_success_gap_ms": 20.750537,
+    "max_success_gap_ms": 53.375387,
+    "median_attempt_interval_ms": 20.000022,
+    "p95_attempt_interval_ms": 20.030519,
+    "max_attempt_interval_ms": 36.894084,
+    "failures_sample": []
+  },
+  "controller_remains_stopped": "inactive",
+  "completed_utc": "2026-12-27T02:50:10.580175+00:00"
+}
