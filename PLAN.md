@@ -117,14 +117,16 @@ Extend the application recorder with kernel events only after verifying guest su
 
 Run a continuous external writer that records timestamped successful increments and a separate reader sampling state. The [polling script](chaos/poll_state.sh) only reads. For hang tests, identify and verify the suspended demo process. The hang script checks the recorded child PID, executable and stopped state. Separate operator fencing from independent failure detection.
 
-The following table is for a future ten-trial series per scenario. Use [the observer](chaos/benchmark.py) for paused-counter trials and label its manual marker separately from actual fault timestamps. Keep controller restart checks separate from cross-worker timing runs. Include unsuccessful and blocked runs. Use one external clock for fault injection and public recovery. Record first failed request, detection, fence confirmation, point selection, copy, boot, direct readiness, route change and three consecutive successful public checks. Report elapsed time from fault to the first of those three successes and the sampling interval.
+The 28 December 2026 campaign ran on release 0.1.2 (`8a78cbe5101ecc5b4bb375042001048aae1a2211`) and completed the series below. Use [the observer](chaos/benchmark.py) for paused-counter trials and label its manual marker separately from actual fault timestamps. Keep controller restart checks separate from cross-worker timing runs. Include unsuccessful and blocked runs. Use one external clock for fault injection and public recovery. Record first failed request, detection, fence confirmation, point selection, copy, boot, direct readiness, route change and three consecutive successful public checks. Report elapsed time from fault to the first of those three successes and the sampling interval.
 
 | Scenario | Successful / attempted | Median / p95 / worst recovery | Lost acknowledged writes | Orphans |
 | --- | --- | --- | --- | --- |
-| Worker loss | Pending | — | — | — |
-| Application abort | Pending | — | — | — |
-| Confirmed hang | Pending | — | — | — |
-| Controller restart | Pending | — | — | — |
+| Worker loss (EC2 console stop) | 2/3 attempted (trial 1 invalid; trial 4 declined) | 44,617 / — / 55,078 ms (n=2 valid; descriptive only) | Not measured | — |
+| Application abort (Crash) | 10/10 | Not measured in this campaign | Median 84.5; worst 106; total 727 (10/10) | — |
+| Confirmed hang | 10/10 valid promotions; 9/10 observer-completed | 40,500.5 / 47,422 / 47,422 ms (n=9) | Not measured | — |
+| Controller restart | Not rerun | — | — | — |
+
+Hang trial 10's observer timed out after a local SSH tunnel failed; its controller promotion was valid at 49,157 ms and a post-trial check returned 2,224, but it is excluded from timing statistics. Crash restoration rolls back to a checkpoint and lost acknowledged writes made after the restored checkpoint in all ten trials; [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) and [TEST_REPORT.md](TEST_REPORT.md) report the measured ranges and exclusions.
 
 Compute checkpoint age from capture time to fault time. For the single sequential writer, compare the last acknowledged value before failure with the first restored value before new writes. Record uncertain in-flight requests separately. Report capture pause and readiness latency independently. A 10-second sleep between iterations does not guarantee a 10-second recovery point.
 

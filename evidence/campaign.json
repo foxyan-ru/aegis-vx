@@ -1,0 +1,117 @@
+{
+  "campaign": "fresh-2026-12-28",
+  "release": {
+    "version": "0.1.2",
+    "commit": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+    "ci_run": 52012825626,
+    "virtax": "0.1.21"
+  },
+  "sanitization": {
+    "internal_ids": "first 12 hexadecimal characters of SHA-256 of the original ID",
+    "workers": "worker-0 and worker-1 names retained",
+    "redactions": "private addresses, trigger URLs, server paths, raw controller logs, cores, disks, VM copies and secrets are excluded"
+  },
+  "console_stop": {
+    "attempted_trials": [
+      1,
+      2,
+      3
+    ],
+    "recovered_trials": [
+      2,
+      3
+    ],
+    "invalid_trials": [
+      1
+    ],
+    "not_run_trials": [
+      4
+    ],
+    "timing_basis": "observer marker to the first of three consecutive valid post-promotion public responses",
+    "timing_ms": {
+      "trial_2": 55078,
+      "trial_3": 34156
+    },
+    "notes": [
+      "Trial 1 ended with observer timeout and no recorded promotion; it is retained in evidence but excluded from recovery counts.",
+      "Trial 4 was declined and has no trial file."
+    ]
+  },
+  "hang": {
+    "attempted_trials": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "valid_promotions": 10,
+    "observer_recovered_trials": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "observer_timeout_trials": [
+      10
+    ],
+    "excluded_setup_attempts": 1,
+    "timing_basis": "observer manual marker to the first of three consecutive valid post-promotion public responses",
+    "timing_trials_included": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "median_ms": 40500.5,
+    "p95_ms": 47422,
+    "worst_ms": 47422,
+    "per_trial_timing_ms": {
+      "1": 46906,
+      "2": 42937,
+      "3": 41094,
+      "4": 38703,
+      "5": 47172,
+      "6": 47422,
+      "7": 38468,
+      "8": 39907,
+      "9": 39265
+    },
+    "trial_10_controller_promotion_observed_ms": 49157,
+    "notes": [
+      "Trial 10 observer timed out after a local SSH tunnel stopped listening; the controller promotion was valid and the post-trial check returned counter 2224 with three healthy points.",
+      "The aborted setup attempt before trial 1 exited rc=2 before fault injection and is not counted as a trial."
+    ]
+  },
+  "data_loss": {
+    "trials_expected": 10,
+    "trials_recovered": 10,
+    "baseline_floor": 2224,
+    "acknowledged_rows": 10750,
+    "uncertain_rows": 52,
+    "lost_acknowledged_median": 84.5,
+    "lost_acknowledged_worst": 106,
+    "lost_acknowledged_total": 727,
+    "final_state_floor": 12247,
+    "detail": "data-loss/analysis.json",
+    "notes": [
+      "Trial 6 was reconstructed after the phase-1 runner failed before appending its trial record; trigger_start_ns is null.",
+      "Reader rows stop while the writer was still active; final state floor is authoritative for the final counter."
+    ]
+  }
+}

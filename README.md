@@ -2,7 +2,7 @@
 
 A Rust controller that restores a [Virtax](https://virtax.dev) microVM from a checkpoint and moves its existing ingress port to the replacement. The demo application keeps a counter entirely in RAM. A fresh process can pass a health check while returning zero, so the controller can also check the recovered value before sending traffic to it.
 
-**Tested on AWS EC2 with Virtax 0.1.21.** In one live crash trial, the replacement on the other worker restored the in-memory counter to **42**. The next increment through the same public port returned **43**. See the [seven reported results](#aws-test-results) and the [EC2 and S3 setup](deploy/AWS.md).
+**Tested on AWS EC2 with Virtax 0.1.21, release v0.1.2 (28 December 2026).** Ten of ten live crash trials recovered on the other worker; because recovery restores a checkpoint, a median of **84.5** acknowledged writes were lost per outage (worst **106**). Ten Hang trials produced valid cross-worker promotions, and two of three attempted EC2-console worker stops recovered. See the [AWS test results](#aws-test-results) and the [EC2 and S3 setup](deploy/AWS.md).
 
 **Experimental.** One controller manages one workload and one TCP port. The default lab runs inside an isolated container. A live controller can stop machines and delete their disks. If forensic capture fails, the controller [preserves the last good checkpoint](VALIDATION.md#capture-failure-regression) and holds the original machine for operator review. See the [journal upgrade notes](DESIGN.md#journal-upgrade) before deployment.
 
@@ -49,19 +49,15 @@ For an application that exposes `{"revision":37}` at `GET /state`, set `ha.state
 
 ## AWS test results
 
-The live lab used one control and ingress host, two EC2 workers and a shared S3 pool. Clients used the same HTTP endpoint on port `30080` before and after recovery. The original report covers one or two runs per scenario.
+The 28 December 2026 campaign ran against release v0.1.2 on one control and ingress EC2 host, two workers and a shared S3 pool with Virtax 0.1.21. Clients used the same HTTP ingress port before and after recovery. Every successful crash, Hang and console-stop promotion moved the workload to the other worker.
 
 | Scenario | Result | Observed on AWS |
 | --- | --- | --- |
-| Baseline | PASS | The counter matched acknowledged writes. Three healthy checkpoints had equal lower and upper bounds. |
-| Controller restart | PASS | The new process retained the journal, saved checkpoints and workload ownership. |
-| Application crash | PASS | After SIGABRT (6), a forensic point became ready. The replacement restored the counter and accepted another increment. |
-| Application hang | PASS | After SIGSTOP, failed probes led to isolation and recovery with the expected counter. |
-| Operator-initiated worker stop | PASS | The EC2 fencer stopped the source worker. The survivor restored the counter and took over the port. |
-| Controlled rejoin | PASS | The returning worker became healthy. The stale guest was retired, cleanup finished and one writer remained. |
-| Cross-worker placement | PASS | With faults on alternating workers, each crash or hang promoted a replacement on the other worker. |
+| Crash data-loss series | PASS, 10/10 recovered | Ten crash outages each promoted a valid `Crash` copy on the other worker. Rollback lost acknowledged writes: median **84.5**, worst **106**, total **727** across 10,750 acknowledged requests. The final floor **12,247** matched the writer cross-check. |
+| Hang series | PASS, 10/10 valid promotions | Ten `Hang` trials promoted on the other worker. Nine observer runs completed: median marker-to-recovery **40.50 s**, p95 and worst **47.42 s**. Trial 10's observer timed out after a local tunnel failed, but the controller promotion was valid and the post-trial check returned **2,224**. |
+| EC2 console worker stop | PARTIAL, 2/3 attempts recovered | Two valid trials fenced the source worker and promoted on the other worker in **55.1 s** and **34.2 s**. Trial 1 ended in observer timeout with no promotion; trial 4 was declined. |
 
-The [AWS trial report](VALIDATION.md#aws-lab-results) documents the fault methods, counter readings and evidence limits. The worker stop used the controller's fence endpoint. Independent partition detection and recovery-time distributions remain untested. The [live benchmark guide](deploy/LIVE_TESTS.md) covers repeatable measurements, an external EC2 stop and redacted per-trial evidence.
+A fresh baseline showed three healthy points at `[2224,2224]`. Recovery restores an earlier checkpoint, so acknowledged writes after that checkpoint are lost; the table reports rollback loss rather than claiming zero loss. Controller restart, controlled rejoin, dedicated forensic replay and the earlier Matrix C/D/E suites were not rerun in this campaign. The [AWS trial report](VALIDATION.md#aws-lab-results) documents methods, exclusions and evidence limits, and the [recovery evidence index](RECOVERY_EVIDENCE.md) lists the sanitized files.
 
 ## Limitations
 

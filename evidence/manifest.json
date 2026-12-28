@@ -1,59 +1,119 @@
 {
   "files": [
     {
-      "path": "evidence/analysis/campaign_analysis.json",
-      "sha256": "318458c1db79e1039e18675e0a468064addb0a7eca840d54fcfdb8154de42489",
-      "size": 44138
+      "path": "evidence/campaign.json",
+      "sha256": "c1353d83f02d960164f7b523a710f5b6532808f433985d76313ab75c890bf06c",
+      "size": 2966
     },
     {
-      "path": "evidence/matrix-b/analysis.sanitized.json",
-      "sha256": "ff720bf927f42b39c6aeae654424d7f3986432e50daab85832791ee0bfbecef4",
-      "size": 4599
+      "path": "evidence/console-stop/observations/console-stop-1.jsonl",
+      "sha256": "b41745f8e2bd33b18960f23e576c82d8d3cba268280b75272d468e39183b1369",
+      "size": 56707
     },
     {
-      "path": "evidence/matrix-b/writer.jsonl",
-      "sha256": "971c6a7f8c88f74600c5cb8b912b7e0feb3c46c9c7b668afa01e3a4544d81ebf",
-      "size": 209890
+      "path": "evidence/console-stop/observations/console-stop-2.jsonl",
+      "sha256": "5c74479496579edad455862c4e8f897e209698dbdc024a5b09ae2043e9a07010",
+      "size": 5451
     },
     {
-      "path": "evidence/matrix-c/captures-summary.sanitized.json",
-      "sha256": "2a12e1933c8bb0e6f5b5fd8cce3f8060644f2ccad2eb8ef36170fd7e4fac68e3",
-      "size": 14379
+      "path": "evidence/console-stop/observations/console-stop-3.jsonl",
+      "sha256": "a6a1f648176b1731fc1fb6f1a3c1b5b7b590d95e94b15ae804f402257c43785f",
+      "size": 3441
     },
     {
-      "path": "evidence/matrix-c/poll-running.sanitized.json",
-      "sha256": "fa622db98484ebc6d3cf813cdf7b2f5f80d28a5c4bd4e92c6c675c7c988e0137",
-      "size": 609
+      "path": "evidence/console-stop/trials.jsonl",
+      "sha256": "3f2d32b46c03745a5ae4cf889e5fd1189f506642674a19699d124a360be92211",
+      "size": 1753
     },
     {
-      "path": "evidence/matrix-c/poll-stopped.sanitized.json",
-      "sha256": "fc51712e12833e266fa58c11d3d9e85a50d1a2e2434c4cc7e542eb0acd8584b6",
-      "size": 610
+      "path": "evidence/data-loss/analysis.json",
+      "sha256": "38b49391c2eee9e31f91ec2a6547ea7e431e86ffd0183bc8c8432b311cdd2c48",
+      "size": 78025
     },
     {
-      "path": "evidence/matrix-c/summary.sanitized.json",
-      "sha256": "3845fb96e2364f39987aca60b5a9aaee4714301b83e61dde26c51af2347b7ca8",
-      "size": 1861
+      "path": "evidence/data-loss/reader.jsonl",
+      "sha256": "5d4def964bb4b51bb71f388c308e1ec9db39fd5c32709ff9badf076acc9b5f7c",
+      "size": 347135
     },
     {
-      "path": "evidence/matrix-d/summary.json",
-      "sha256": "d298ad30d6c69926d428483a5a8377f2d0221ca7b2248260f25943a8f4d23ffe",
-      "size": 396
+      "path": "evidence/data-loss/trials.jsonl",
+      "sha256": "60c39f014a748b6dd7bc7fffbe72880ee905ef60a1b8234d8525eb25d980abe1",
+      "size": 14864
     },
     {
-      "path": "evidence/matrix-e/summary.sanitized.json",
-      "sha256": "f2ff18581248bdc4cd13a82be59b8e79925066254bab118c33baa0f1954e8fee",
-      "size": 4400
+      "path": "evidence/data-loss/writer.jsonl",
+      "sha256": "e27b361c371514fa66cab24da952d72c4ab575436e4dba4a4df255c77adbeafb",
+      "size": 965930
+    },
+    {
+      "path": "evidence/hang/aborted-setup-1.json",
+      "sha256": "b146dc2cd094afcaa16589a7b84251e3eb8634a47e5c864c08b484488ce642cb",
+      "size": 754
+    },
+    {
+      "path": "evidence/hang/observations/aborted-setup-1.jsonl",
+      "sha256": "9966f0840a54bc6a7a5e3dac120b9798370663d45341f726a9382d2fd7fd0198",
+      "size": 27477
+    },
+    {
+      "path": "evidence/hang/observations/hang-1.jsonl",
+      "sha256": "7b63be63ec2a90367230edece5707db880415fc4cc19c845a2cd70b9b85ec3a6",
+      "size": 3380
+    },
+    {
+      "path": "evidence/hang/observations/hang-10.jsonl",
+      "sha256": "8d9e3145f77f86eb14f0d3b48e7417dea9b0259580549b588d04e6594f682918",
+      "size": 33218
+    },
+    {
+      "path": "evidence/hang/observations/hang-2.jsonl",
+      "sha256": "78d6792817d68e54842d576948f525b03e73f1a53c2461fd8d43d22f0e833bfd",
+      "size": 3113
+    },
+    {
+      "path": "evidence/hang/observations/hang-3.jsonl",
+      "sha256": "01e234bf7e46bf7ba0c5320986bd4b961e9db7638f46f03d257c85eaa52c1890",
+      "size": 3112
+    },
+    {
+      "path": "evidence/hang/observations/hang-4.jsonl",
+      "sha256": "fe8317b24113fbf3c417a394c0ccbeeedd90894e341468866a639d4645d7c35a",
+      "size": 2844
+    },
+    {
+      "path": "evidence/hang/observations/hang-5.jsonl",
+      "sha256": "80407fe9ff4f390cc35280deb23f7e6d00605f481170382843adb53459e80a33",
+      "size": 3380
+    },
+    {
+      "path": "evidence/hang/observations/hang-6.jsonl",
+      "sha256": "78730b6ac8035d26dde2ea3cd798d3d7053f4f1d8b93ee90b0fb1f38313a114b",
+      "size": 3448
+    },
+    {
+      "path": "evidence/hang/observations/hang-7.jsonl",
+      "sha256": "a84a75b45b411d05787f3913d2dba41023d81ff96d9545e69a42c930bb3af6ab",
+      "size": 2846
+    },
+    {
+      "path": "evidence/hang/observations/hang-8.jsonl",
+      "sha256": "dd4d5c8d0b209c3bc4be07cbe14a6904ad8b676ae7c9ad9aee1c3f183f2550e2",
+      "size": 2980
+    },
+    {
+      "path": "evidence/hang/observations/hang-9.jsonl",
+      "sha256": "ff6d77d6f6b5135edfc0762083ef16d8b51f0524ec4c9f6a47403ed98b821893",
+      "size": 2911
+    },
+    {
+      "path": "evidence/hang/trials.jsonl",
+      "sha256": "c64bedca49e01890ef0cfb658c0ce8909d11815536faeb86bd2a0ca1d7db2912",
+      "size": 9465
     },
     {
       "path": "evidence/README.md",
-      "sha256": "35cbfd4e9d4f6fe884cae6aa4a133fd5991d427b06e76354209829f94198b385",
-      "size": 1459
-    },
-    {
-      "path": "evidence/trials/crash-hang.jsonl",
-      "sha256": "63627f9946aa7c38eb4ff1137e341504817f16946fa2f9403caccfca2d86e106",
-      "size": 25141
+      "sha256": "3207c0a6359d83b80926a35de5f6e7777c82db3d20560c12fc9ad611ac6441d4",
+      "size": 4486
     }
   ]
 }

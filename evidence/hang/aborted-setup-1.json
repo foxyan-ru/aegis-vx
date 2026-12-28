@@ -1,0 +1,28 @@
+{
+  "kind": "aborted-setup-attempt",
+  "trial_label": "aborted-setup-1",
+  "counted_as_hang_trial": false,
+  "reason": "copied trigger_hang.sh retained CRLF line endings; remote bash exited rc=2 before any kill",
+  "trigger_rc": 2,
+  "fault_injected": false,
+  "promotion": null,
+  "observer_was_terminated_by_tool_timeout": true,
+  "start": {
+    "event": "start",
+    "scenario": "hang",
+    "revision": "8a78cbe5101ecc5b4bb375042001048aae1a2211",
+    "trial": 1,
+    "utc_ns": 1798476826307119600,
+    "source": "4664d182a995",
+    "worker": "worker-1",
+    "expected": 2214
+  },
+  "sample_count": 400,
+  "last_row": {
+    "event": "sample",
+    "sent_ms": 298516,
+    "ended_ms": 299313,
+    "counter": 2214
+  },
+  "subsequent_state_counter": 2214
+}
